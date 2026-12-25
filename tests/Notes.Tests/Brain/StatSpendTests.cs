@@ -80,7 +80,7 @@ public sealed class StatSpendTests
         Look(3);
         await again;
         Assert.Single(_sent);
-        Assert.Contains("Ничего не изменилось: прошлые очки могли уйти", _spend.Note.Text);
+        Assert.StartsWith("Не вкладываю: прошлые очки могли уйти", _spend.Note.Text);
 
         (_world.StatPoints, _world.Stats) = (0, new HostStats(44, 5, 20, 11));
         Settle();
@@ -224,6 +224,51 @@ public sealed class StatSpendTests
         OwnPlan(new StatGoal { Level = 23, Strength = 39, Agility = 17, Vitality = 5, Energy = 5 });
         Look();
         await Nothing("для 13-го уровня всё вложено, свободные (5) ждут следующих. На 14-м вложу: сила +2, ловкость +1");
+    }
+
+    // Игра не ответила, нажали ещё раз: очки могли уйти — «Ничего не изменилось» не пишем, секунды идут
+    [Fact]
+    public async Task PressedAgain_NoAnswer_NotNothing()
+    {
+        Settle();
+        _answer = new AgentResult(false, "игра не ответила");
+        await Press();
+        Settle();
+        await Press();
+        Assert.Single(_sent);
+        var before = _spend.Note.Text;
+        Assert.StartsWith("Не вкладываю: прошлые очки могли уйти", before);
+        Look(20);
+        Assert.StartsWith("Не вкладываю: прошлые очки могли уйти", _spend.Note.Text);
+        Assert.NotEqual(before, _spend.Note.Text);
+        // И в бою: прошлые очки всё ещё могут уйти
+        _world.AddMob(7, "Волк", 3, targetWid: _world.Snapshot().Host.Wid);
+        Look();
+        Assert.Contains("идёт бой", _spend.Note.Text);
+        Assert.DoesNotContain("Ничего не изменилось", _spend.Note.Text);
+    }
+
+    // Вкладка отключилась, пока ждали ответа: очки уже отправлены
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DisconnectedWhileSending_NotNothing(bool reconnected)
+    {
+        Settle();
+        var answer = new TaskCompletionSource<AgentResult>();
+        var press = _spend.Press(null, (_, world) =>
+        {
+            _hold.Sent(world, 5);
+            return answer.Task;
+        }, () => { });
+        if (reconnected)
+            _spend.Look(_world.Wait(0.5).Snapshot(), Step, new StatHold());
+        else
+            _spend.Look(null, Step);
+        answer.SetResult(new AgentResult(false, "игра не ответила"));
+        await press;
+        Assert.StartsWith("Очки вложить не вышло: игра не ответила", _spend.Note.Text);
+        Assert.DoesNotContain("Ничего не изменилось", _spend.Note.Text);
     }
 
     // Отказ до отправки — точно ничего не изменилось

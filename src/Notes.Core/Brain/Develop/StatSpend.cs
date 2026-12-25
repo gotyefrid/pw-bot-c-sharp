@@ -79,7 +79,8 @@ public sealed class StatSpend(ILogger log)
             : r.Outcome switch
             {
                 Outcome.Done => new DevelopNote(r.Text, DevelopNoteKind.Doing),
-                Outcome.Nothing => new DevelopNote(r.Text, DevelopNoteKind.Waiting),
+                // Причина — нынешняя; прошлые очки ещё могут уйти — «ничего не изменилось» не обещаем
+                Outcome.Nothing => new DevelopNote(_world is { } w && _hold?.Why(w) is not null ? next.Text : Nothing(next.Text), DevelopNoteKind.Waiting),
                 // И что дальше: когда можно снова и сколько вложу
                 _ => new DevelopNote($"{r.Text}. {next.Text}", DevelopNoteKind.Problem),
             };
@@ -121,9 +122,9 @@ public sealed class StatSpend(ILogger log)
                 await Task.WhenAny(_settling.Task, Task.Delay(SettleLimit));
                 _settling = null;
             }
-            if (Why() is { } no)
+            if (Why() is not null)
             {
-                End(Nothing(no.Text), Outcome.Nothing);
+                End("", Outcome.Nothing);
                 return;
             }
             var (add, why) = (_step!.Add!, _step.Why);
@@ -141,6 +142,8 @@ public sealed class StatSpend(ILogger log)
                 End(Nothing("Не вкладываю: персонаж или его характеристики за это время сменились — нажмите ещё раз"), Outcome.Failed);
                 return;
             }
+            // Пока ждём ответа, вкладка может отключиться — _hold станет другим
+            var hold = _hold;
             _sending = true;
             Show();
             shown();
@@ -164,7 +167,7 @@ public sealed class StatSpend(ILogger log)
             if (result.Ok)
                 End($"Вложено: {text}", Outcome.Done);
             else
-                End(_hold?.Why(world) is null ? Nothing("Не вкладываю: " + result.Text) : $"Очки вложить не вышло: {result.Text}", Outcome.Failed);
+                End(hold?.Why(world) is null ? Nothing("Не вкладываю: " + result.Text) : $"Очки вложить не вышло: {result.Text}", Outcome.Failed);
             // Снимок в окне ещё может быть прежним: следующее нажатие сначала дождётся нового
             _steady.Reset();
         }
