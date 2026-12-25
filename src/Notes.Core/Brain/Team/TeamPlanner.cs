@@ -448,7 +448,7 @@ public static class TeamPlanner
 
     /// <summary>Группе делать нечего, пока игрок не выберет: «ждёт выбора игрока: Ник — X или Y»; выбирать нечего — null.</summary>
     public static string? ChoiceWait(IEnumerable<QuestFacts> members)
-        => members.SelectMany(m => m.Choices.Values).Distinct().ToList() is { Count: > 0 } asks ? string.Join("; ", asks) + " — выберите в строке очереди" : null;
+        => members.SelectMany(m => m.Choices.Values).Where(a => a.StartsWith(ForkWait)).Distinct().ToList() is { Count: > 0 } asks ? string.Join("; ", asks) + " — выберите в строке очереди" : null;
 
     // Взято, а шага в плане нет: не сделал — сдавать без него нельзя
     private const string NoStep = "взято, а шага нет";

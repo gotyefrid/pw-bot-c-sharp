@@ -28,19 +28,22 @@ public static class QuestQueueCommand
     /// <param name="gather">«Собрать автоматически» (нет — на этом месте не умеем: отказ); текст итога.</param>
     /// <param name="auto">Галка «собирать автоматически по окончании»; текст итога.</param>
     /// <param name="owner">Чью строку ставить (<see cref="QuestChoices.Owner"/>): у варианта «одно из» — его родителя, а сам он — сразу выбор.</param>
+    /// <param name="unfit">Почему вариант «одно из» персонажу вкладки не подходит (<see cref="QuestChoices.Unfit"/>); подходит — null.</param>
     /// <param name="pick">Выбор варианта: ник (null — персонаж вкладки) и номер; такого выбора в очереди нет — null.</param>
     public static JObject Run(JObject request, QuestQueue queue, Func<QuestQueueRow, IReadOnlyList<int>> links, Func<int, string> title,
         Func<int, bool> known, DateTime now, Func<string>? gather = null, Func<bool, string>? auto = null, Func<int, int>? owner = null,
-        Func<string?, int, QuestPick?>? pick = null)
+        Func<string?, int, QuestPick?>? pick = null, Func<int, string?>? unfit = null)
     {
-        // Поставить задание; вариант «одно из» — строкой родителя (она уже может стоять) и сразу выбором
-        string Put(Func<int, string> put)
+        // Поставить задание; вариант «одно из» — строкой родителя (она уже может стоять; first — тогда наверх) и сразу выбором
+        string Put(Func<int, string> put, bool first = false)
         {
             var id = Id(request);
             var row = owner?.Invoke(id) ?? id;
             if (row == id)
                 return put(id);
-            var text = queue.State.Rows.SelectMany(links).Contains(row) ? null : put(row);
+            if (unfit?.Invoke(id) is { } why)
+                throw new ControlException($"{title(id)} не подходит: {why}");
+            var text = !first && queue.State.Rows.SelectMany(links).Contains(row) ? null : put(row);
             return string.Join("; ", new[] { text, pick?.Invoke(null, id) is { } chosen ? queue.Choose(chosen, title) : null }.OfType<string>()) is { Length: > 0 } done
                 ? done : throw new ControlException($"{title(row)} уже в очереди, и выбирать в нём нечего");
         }
@@ -56,7 +59,7 @@ public static class QuestQueueCommand
             "remove" => queue.Remove(Id(request), links, title),
             "move" => queue.Move(Id(request), Number(request, "before"), links, title),
             "first" => queue.State.Rows.SelectMany(links).Contains(Id(request)) || known(Id(request))
-                ? Put(id => queue.MakeFirst(id, Flag(request, "chain") ?? true, links, title))
+                ? Put(id => queue.MakeFirst(id, Flag(request, "chain") ?? true, links, title), first: true)
                 : throw new ControlException($"Задания {Id(request)} нет в игре"),
             "retry" => queue.Retry(Id(request), links, title),
             "choose" => pick?.Invoke((string?)(request["who"] as JValue), Id(request)) is { } chosen ? queue.Choose(chosen, title)

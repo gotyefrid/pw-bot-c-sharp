@@ -98,13 +98,14 @@ public class QuestChoiceTests
     private JObject Run(string json)
         => QuestQueueCommand.Run(JObject.Parse(json), _queue, Links, id => $"«{id}»", _ => true, _world.Time, owner: id => QuestChoices.Owner(id, Card),
             pick: (_, id) => _queue.State.Rows.SelectMany(r => QuestChoices.Of(_world.Name, r, _chains, null, _world.Level, Have, _queue.State.Picks, Card))
-                .FirstOrDefault(p => p.Options.Contains(id)) is { } open ? open with { Id = id } : null);
+                .FirstOrDefault(p => p.Options.Contains(id)) is { } open ? open with { Id = id } : null,
+            unfit: id => QuestChoices.Unfit(Card(id), null, _world.Level));
 
     private IEnumerable<string> Accepts => _actions.Calls.Where(c => c.StartsWith("accept-task"));
 
     private JObject PageRow(ISet<int>? offered = null)
         => (JObject)QueueJson.Build(new QueueFacts(_queue, _chains, null, _world.Level, new HashSet<int>(_world.QuestsDone!.Select(d => d.Id)),
-            new HashSet<int>(_world.Quests!.Select(q => q.Id)), offered ?? new HashSet<int>(), Card, _ => null, _ => false, false, _world.Time) { Nick = _world.Name }, [])["rows"]![0]!;
+            new HashSet<int>(_world.Quests!.Select(q => q.Id)), offered ?? new HashSet<int>(), Card, _ => null, _ => false, false, _world.Time) { Nick = _world.Name, ItemName = tid => $"вещь {tid}" }, [])["rows"]![0]!;
 
     // Не выбрано: строка ждёт и не застряла, бот идёт к следующей
     [Fact]
@@ -322,6 +323,165 @@ public class QuestChoiceTests
 
         Assert.Equal(done ? 1 : 0, _queue.DoneCount);
         Assert.Equal(done, _queue.State.Rows.Count == 0);
+    }
+
+    // Сервер: вариант побыл в журнале и засчитался сам; игра даёт задание снова (повторяемое)
+    private void Flash(int option, int ticks = 2)
+    {
+        var asked = Accepts.Count();
+        for (var i = 0; i < 40 && Accepts.Count() == asked; i++)
+            Ticks(1);
+        _world.Quests = [Quest(10), Quest(option)];
+        Ticks(ticks);
+        _world.Quests = [];
+    }
+
+    // Повторяемый вариант «собрать» без сдачи NPC (отдать деньги или вещи): пока ждём «сделано», игра даёт его снова — просим один раз и
+    // раньше времени не встаём
+    [Theory]
+    [InlineData(true, 2)]
+    [InlineData(false, 2)]
+    [InlineData(false, 1)]
+    public void Repeatable_collect_without_turn_in_is_taken_once(bool money, int seen)
+    {
+        Options(QuestGoals.Collect, canRedo: true);
+        foreach (var id in new[] { 11, 12 })
+            _cards[id] = new QuestCard(Quest(id) with { AwardNpc = 0, Items = money ? [] : [new QuestTarget(900, 5, null)] }) { ByNpc = false, MoneyWanted = money ? 600000 : 0 };
+        Run("""{"do":"add","id":10}""");
+        Run("""{"do":"choose","id":11}""");
+        Flash(11, seen);
+        Ticks(200);
+
+        Assert.Equal(["accept-task 11"], Accepts);
+        Assert.Equal((1, 0), (_queue.DoneCount, _queue.State.Rows.Count));
+        Assert.Contains("Очередь пройдена", _stopped);
+    }
+
+    // Деньги могли уйти, а в журнале вариант так и не увидели, — второй раз не просим, решает игрок
+    [Fact]
+    public void Paid_option_never_seen_in_journal_is_asked_once()
+    {
+        Options(QuestGoals.Collect, canRedo: true);
+        foreach (var id in new[] { 11, 12 })
+            _cards[id] = new QuestCard(Quest(id) with { AwardNpc = 0 }) { ByNpc = false, MoneyWanted = 600000 };
+        Run("""{"do":"add","id":10}""");
+        Run("""{"do":"choose","id":11}""");
+        Ticks(80);
+
+        Assert.Equal(["accept-task 11"], Accepts);
+        Assert.Contains("просил один раз", _queue.Stuck[10].Why);
+    }
+
+    // Обмен мелькнул в журнале — сделан; поставили снова — берём снова, а не «застряла»
+    [Fact]
+    public void Exchange_seen_in_journal_can_be_queued_again()
+    {
+        Options(QuestGoals.Instant, canRedo: true);
+        Run("""{"do":"add","id":60}""");
+        for (var n = 1; n <= 2; n++)
+        {
+            Run("""{"do":"first","id":10}""");
+            Run("""{"do":"choose","id":11}""");
+            Flash(11, ticks: 6);
+            Ticks(4);
+            Assert.Empty(_queue.Stuck);
+            Assert.Equal(n, _queue.DoneCount);
+        }
+        Assert.Equal(["accept-task 11", "accept-task 11"], Accepts);
+    }
+
+    // Передумал, когда бот уже поздоровался с NPC, — берёт новый вариант
+    [Fact]
+    public void Choice_changed_after_hello_is_respected()
+    {
+        Run("""{"do":"add","id":10}""");
+        Run("""{"do":"choose","id":11}""");
+        for (var i = 0; i < 20 && !_actions.Calls.Any(c => c.StartsWith("npc-hello")); i++)
+            Ticks(1, 0.1);
+        Assert.Empty(Accepts);
+        Run("""{"do":"choose","id":12}""");
+        Ticks(20);
+
+        Assert.Equal(["accept-task 12"], Accepts.Distinct());
+    }
+
+    // «Сделать первым» по варианту: строка его задания — наверх, вариант — выбран
+    [Fact]
+    public void Making_an_option_first_raises_its_row()
+    {
+        Run("""{"do":"add","id":60}""");
+        Run("""{"do":"add","id":10}""");
+        Run("""{"do":"first","id":12}""");
+
+        Assert.Equal([10, 60], _queue.State.Rows.Select(r => r.Id));
+        Assert.Equal(12, Assert.Single(_queue.State.Picks).Id);
+    }
+
+    // Вариант не по уровню: отказ с причиной, а не другой вариант молча
+    [Theory]
+    [InlineData("add")]
+    [InlineData("first")]
+    public void Unfit_option_is_refused(string what)
+    {
+        _cards[11] = _cards[11] with { MinLevel = _world.Level + 10 };
+
+        var e = Assert.Throws<ControlException>(() => Run($$"""{"do":"{{what}}","id":11}"""));
+
+        Assert.Equal($"«11» не подходит: с {_world.Level + 10} уровня", e.Message);
+        Assert.Empty(_queue.State.Rows);
+    }
+
+    // Не подходит ни один вариант — выбирать нечего: причина и обычный стоп, а не ожидание без кнопок
+    [Fact]
+    public void No_fitting_option_is_a_reason_not_a_wait()
+    {
+        foreach (var id in new[] { 11, 12 })
+            _cards[id] = _cards[id] with { MinLevel = _world.Level + 10 };
+        Run("""{"do":"add","id":10}""");
+        var why = $"ни один вариант не подходит: «Вариант 11» — с {_world.Level + 10} уровня, «Вариант 12» — с {_world.Level + 10} уровня";
+        Assert.Equal(("wait", why), ((string?)PageRow(new HashSet<int> { 10 })["state"], (string?)PageRow(new HashSet<int> { 10 })["why"]));
+        Ticks(60);
+
+        Assert.Equal(why, _queue.Notes[10]);
+        Assert.Contains(why, _stopped);
+        Assert.DoesNotContain("жду вашего выбора", Assert.Single(_alerts));
+    }
+
+    // Рядом с ждущей выбора — строка с другой причиной: в сообщении обе
+    [Fact]
+    public void Wait_message_names_other_reasons()
+    {
+        _actions.QuestCheckAnswers[60] = 7;
+        Run("""{"do":"add","id":10}""");
+        Run("""{"do":"add","id":60}""");
+        Ticks(60);
+
+        Assert.Null(_stopped);
+        Assert.Contains("Остальные строки тоже ждут: «Задание 60» — «Задание 60»: мал уровень", Assert.Single(_alerts));
+    }
+
+    // Строка с номером варианта (из старого файла): что сделать, сказано и ботом, и страницей
+    [Fact]
+    public void Old_row_of_an_option_tells_what_to_do()
+    {
+        _queue.Add(11, false, Links, id => id.ToString());
+        Assert.Equal("это вариант задания «Одно из» — уберите строку и добавьте его", (string?)PageRow()["why"]);
+        Ticks(8);
+        Assert.Equal("«Вариант 11» — вариант задания «Одно из»: уберите строку и добавьте его", _queue.Notes[11]);
+    }
+
+    // Одинаковые названия различает подпись на кнопке: что отдать и что получишь
+    [Fact]
+    public void Buttons_show_price_and_reward()
+    {
+        _cards[11] = new QuestCard(Quest(11) with { RewardChoices = [[new RewardItem(701, 1)], [new RewardItem(702, 3)]] })
+            { ByNpc = true, NeedMoney = 600000, NeedItems = [new QuestTarget(700, 20, null)], Award = new QuestAward(0, 1500, 0, 0) };
+        _cards[12] = new QuestCard(Quest(12) with { Goal = 99 }) { ByNpc = true };
+        Run("""{"do":"add","id":10}""");
+
+        var options = PageRow()["picks"]![0]!["options"]!;
+        Assert.Equal(["нужно: 600 000 монет, вещь 700 ×20", "получите: вещь 701 или вещь 702 ×3, 1 500 опыта"], options[0]!["lines"]!.Select(l => (string?)l));
+        Assert.Equal(["бот сам не сделает"], options[1]!["lines"]!.Select(l => (string?)l));
     }
 
     // Обычное задание (не «при взятии»), которое сервер не дал, — тоже не «сделано»

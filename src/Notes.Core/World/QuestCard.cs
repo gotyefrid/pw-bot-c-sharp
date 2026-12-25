@@ -78,13 +78,18 @@ public sealed record QuestCard(QuestInfo Quest)
     /// <summary>Цель «подождать»: сколько секунд (0 — засчитывается сразу при взятии).</summary>
     public int? WaitSeconds { get; init; }
 
-    /// <summary>
-    /// Выполняется прямо при взятии («подождать» 0 с, без сдачи NPC): в журнал не попадает или мелькает в нём. Взял — уже сделал.
-    /// </summary>
-    public bool DoneByTaking => OnTake && Quest.ParentId == 0;
+    /// <summary>Засчитывается само, без сдачи NPC.</summary>
+    public bool NoTurnIn => ByNpc is { } byNpc ? !byNpc : Quest.AwardNpc == 0;
 
-    /// <summary>То же и для подзадания: вариант «одно из» (обмен, ставка) тоже выполняется при взятии.</summary>
-    public bool OnTake => Quest.Goal == QuestGoals.Instant && WaitSeconds is not > 0 && (ByNpc is { } byNpc ? !byNpc : Quest.AwardNpc == 0);
+    /// <summary>
+    /// Выполняется прямо при взятии («подождать» 0 с или «собрать», где отдаёшь только деньги, без сдачи NPC): в журнал не попадает или
+    /// мелькает в нём. Взял — уже сделал. Бывает и у варианта «одно из» (обмен, ставка).
+    /// </summary>
+    public bool OnTake => NoTurnIn && (Quest.Goal == QuestGoals.Instant && WaitSeconds is not > 0
+                                       || Quest.Goal == QuestGoals.Collect && MoneyWanted > 0 && Quest.Items.Count == 0 && Quest.Monsters.Count == 0);
+
+    /// <summary>Сколько монет спишут за взятие и выполнение.</summary>
+    public int Price => Math.Max(0, NeedMoney ?? 0) + (Quest.Goal == QuestGoals.Collect ? Math.Max(0, MoneyWanted ?? 0) : 0);
 
     /// <summary>Выдаётся само: игра просит его у сервера, как только можно взять (к NPC идти не нужно).</summary>
     public bool? AutoDeliver { get; init; }

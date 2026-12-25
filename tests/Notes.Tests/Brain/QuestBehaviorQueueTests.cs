@@ -679,7 +679,7 @@ public class QuestBehaviorQueueTests
         for (var i = 0; i < 3; i++)
             Tick();
 
-        Assert.Equal("ждёт выбора игрока: «Задание 1», «Задание 2»", _queue.Notes[3]);
+        Assert.Equal("добавьте одно из заданий: «Задание 1», «Задание 2»", _queue.Notes[3]);
         Assert.Contains("(0,0; 200,0; h 0,0)", Drive);
     }
 

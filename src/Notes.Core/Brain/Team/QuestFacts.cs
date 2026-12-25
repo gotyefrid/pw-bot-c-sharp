@@ -137,7 +137,7 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
 
     /// <summary>
     /// Строки очереди группы, где он не выбрал ветку развилки или вариант «одно из»: место строки → «ждёт выбора игрока: Ник — X или Y».
-    /// Строку он держит, группа её откладывает, пока игрок не выберет.
+    /// Строку он держит, группа её откладывает, пока игрок не выберет. Выбирать не из чего (ни один вариант не подходит) — «Ник: почему».
     /// </summary>
     public IReadOnlyDictionary<int, string> Choices { get; init; } = new Dictionary<int, string>();
 

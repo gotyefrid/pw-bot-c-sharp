@@ -40,6 +40,9 @@ public sealed record QueueFacts(QuestQueue Queue, QuestChains? Chains, int? Clas
         => Prepared?.Invoke(row.Id) is not null || ChainsReading ? []
             : QuestChoices.Of(Nick, row, Chains, Class, Level, new HashSet<int>(Done.Concat(Taken)), Queue.State.Picks, Card);
 
+    /// <summary>Название предмета (tid) — для «отдать» и «получите» на кнопках выбора; null — не знаем.</summary>
+    public Func<uint, string?>? ItemName { get; init; }
+
     /// <summary>Задание в мире, но моб цели живёт и в другой локации — её название (<see cref="QuestWhere.Inside"/>): только для плашки.</summary>
     public Func<int, string?>? Inside { get; init; }
 
@@ -364,7 +367,8 @@ public static class QueueJson
 
     /// <summary>
     /// Кнопки выбора в строке: у каждого выбора — чей (<c>nick</c>), в каком задании (<c>name</c>, у развилки — нет) и варианты
-    /// (<c>options</c>: номер, название, уровень, место, <c>picked</c> — выбран сейчас, <c>info</c> — что придётся делать и отдать).
+    /// (<c>options</c>: номер, название, уровень, место, <c>picked</c> — выбран сейчас, <c>info</c> — цель, для подсказки, <c>lines</c> — под названием:
+    /// что отдать, что получите, «бот сам не сделает»).
     /// </summary>
     public static JArray PicksOf(QueueFacts f, QuestQueueRow row)
         => new(f.Picks(row).Select(p => new JObject
@@ -375,19 +379,33 @@ public static class QueueJson
             ["options"] = new JArray((p.Part ? p.Options : QuestLevels.Sort(p.Options, id => f.Levels(id), id => Name(f, id))).Select(id => new JObject
             {
                 ["id"] = id, ["name"] = Name(f, id), ["lv"] = f.Levels(id).Label, ["where"] = f.Elsewhere(id), ["inside"] = f.Inside?.Invoke(id),
-                ["picked"] = id == p.Id, ["info"] = Info(f.Card(id)),
+                ["picked"] = id == p.Id, ["info"] = f.Card(id) is { } card ? $"цель: {QuestGoals.Text(card.Quest.Goal)}" : null,
+                ["lines"] = new JArray(Lines(f, f.Card(id))),
             })),
         }));
 
-    // Вариант коротко, для подсказки: цель, сколько денег отдать, умеет ли бот
-    private static string? Info(QuestCard? card)
-        => card is null ? null : string.Join("; ", new[]
-        {
-            $"цель: {QuestGoals.Text(card.Quest.Goal)}",
-            card.NeedMoney is > 0 and var need ? $"нужно денег: {need}" : null,
-            card.MoneyWanted is > 0 and var wanted ? $"отдать денег: {wanted}" : null,
-            QuestRules.CannotDo(card.Quest, NoRules) is not null ? "бот сам не сделает" : null,
-        }.OfType<string>());
+    // Чем варианты отличаются (названия бывают одинаковые): что отдать, что получите, умеет ли бот
+    private static IEnumerable<string> Lines(QueueFacts f, QuestCard? card)
+    {
+        if (card is null)
+            yield break;
+        string Item(uint tid, int count) => (f.ItemName?.Invoke(tid) ?? $"предмет {tid}") + (count > 1 ? $" ×{count}" : "");
+        static string? Number(int? n, string what) => n > 0 ? $"{n.Value.ToString("#,0", Spaced)} {what}" : null;
+        // Предмет для взятия и цель «собрать» бывают одним и тем же
+        var give = (card.NeedItems ?? []).Concat(card.Quest.Items).GroupBy(i => i.Tid).Select(g => Item(g.Key, g.Max(i => i.Need)))
+            .Prepend(Number(card.Price, "монет")).OfType<string>().ToList();
+        if (give.Count > 0)
+            yield return $"нужно: {string.Join(", ", give)}";
+        var things = (card.Quest.RewardChoices ?? []).Where(c => c.Count > 0).Select(c => string.Join(" + ", c.Select(r => Item(r.Tid, r.Count)))).ToList();
+        var get = new[] { things.Count > 0 ? string.Join(" или ", things) : null, Number(card.Award?.Money, "монет"), Number(card.Award?.Exp, "опыта"),
+            Number(card.Award?.Spirit, "духа"), Number(card.Award?.Reputation, "репутации") }.OfType<string>().ToList();
+        if (get.Count > 0)
+            yield return $"получите: {string.Join(", ", get)}";
+        if (QuestRules.CannotDo(card.Quest, NoRules) is not null)
+            yield return "бот сам не сделает";
+    }
+
+    private static readonly System.Globalization.NumberFormatInfo Spaced = new() { NumberGroupSeparator = " " };
 
     private static readonly Settings.QuestSettings NoRules = new();
 
@@ -415,6 +433,10 @@ public static class QueueJson
         var card = f.Card(first);
         if (card is { Quest.Options.Count: > 0 } && !(card.MinLevel > f.Level) && f.Picks(row).FirstOrDefault(p => p.Id == 0 && p.Part && p.Quest == first) is { } ask)
             return ("wait", $"ждёт выбора: {string.Join(" или ", ask.Options.Select(id => Title(f, id)))} — выберите в строке");
+        if (card is not null && !(card.MinLevel > f.Level) && QuestChoices.NoneFits(card.Quest, f.Card, f.Class, f.Level) is { } none)
+            return ("wait", none);
+        if (QuestChoices.Owner(first, f.Card) is var owner && owner != first)
+            return ("wait", $"это вариант задания {Title(f, owner)} — уберите строку и добавьте его");
         if (f.Offered.Contains(first) || pending.Any(f.Offered.Contains))
             return ("queued", "можно взять");
         if (card?.MinLevel is > 0 and var min && min > f.Level)

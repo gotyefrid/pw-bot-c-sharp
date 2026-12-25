@@ -124,7 +124,8 @@ internal static class QuestQueueCommands
         }
 
         var reply = QuestQueueCommand.Run(request, queue, links, Title, Known, DateTime.UtcNow, Gather, Auto,
-            id => conn is null ? id : QuestChoices.Owner(id, conn.QuestCard), Pick);
+            id => conn is null ? id : QuestChoices.Owner(id, conn.QuestCard), Pick,
+            id => world is null ? null : QuestChoices.Unfit(conn?.QuestCard(id), world.Host.Class, world.Host.Level));
         if (reply["done"] is { } done)
             tab.WindowLog.Info($"{who}: {done}");
         if (asked && chains is null)

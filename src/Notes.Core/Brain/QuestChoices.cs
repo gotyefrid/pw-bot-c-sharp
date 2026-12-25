@@ -39,9 +39,19 @@ public static class QuestChoices
 
     /// <summary>Варианты «одно из», которые персонажу подходят (класс, уровень). Пол не смотрим: ни у одного варианта его в игре нет.</summary>
     public static IReadOnlyList<QuestInfo> Fit(QuestInfo quest, Func<int, QuestCard?> card, int? cls, int level)
-        => quest.Options.Where(o => card(o.Id) is not { } c
-                                    || (c.Classes is not { Count: > 0 } classes || cls is not { } mine || classes.Contains(mine))
-                                    && !(c.MinLevel > level) && !(c.MaxLevel is > 0 and var max && max < level)).ToList();
+        => quest.Options.Where(o => Unfit(card(o.Id), cls, level) is null).ToList();
+
+    /// <summary>Почему вариант персонажу не подходит; подходит (или карточки нет) — null.</summary>
+    public static string? Unfit(QuestCard? card, int? cls, int level)
+        => card is null ? null
+            : card.Classes is { Count: > 0 } classes && cls is { } mine && !classes.Contains(mine) ? "не для этого класса"
+            : card.MinLevel is { } min && min > level ? $"с {min} уровня"
+            : card.MaxLevel is > 0 and var max && max < level ? $"до {max} уровня" : null;
+
+    /// <summary>Ни один вариант «одно из» не подходит — почему каждый; есть подходящий или это не «одно из» — null.</summary>
+    public static string? NoneFits(QuestInfo quest, Func<int, QuestCard?> card, int? cls, int level)
+        => quest.Options.Count == 0 || Fit(quest, card, cls, level).Count > 0 ? null
+            : $"ни один вариант не подходит: {string.Join(", ", quest.Options.Select(o => $"{QuestPlanner.Title(o)} — {Unfit(card(o.Id), cls, level)}"))}";
 
     /// <summary>Какой вариант брать: выбранный игроком или единственный подходящий; null — ждём выбора (или не подходит ни один).</summary>
     public static QuestInfo? Option(QuestInfo quest, IReadOnlyList<QuestPick> made, Func<int, QuestCard?> card, int? cls, int level)

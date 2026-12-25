@@ -59,6 +59,8 @@ public sealed partial class QuestBehavior
     private HashSet<int> _donePrev = [];
     // Задания «по журналу» (повторяемые, дневные; на сервере без списка сданных — все): были в журнале — и с какого времени их нет
     private readonly Dictionary<int, DateTime?> _journalSeen = [];
+    // Какой вариант «одно из» был при этом в журнале (номер родителя → варианта)
+    private readonly Dictionary<int, int> _journalPart = [];
     private readonly Dictionary<int, bool> _byJournal = [];
     // Звенья, которые бот пометил застрявшими: срок вышел или «Повторить» — снять и свои отсрочки
     private readonly HashSet<int> _stuckMarked = [];
@@ -230,7 +232,12 @@ public sealed partial class QuestBehavior
             }
             // «Одно из» без выбора: строка ждёт игрока, а не застряла. Игра задание и так не даёт (мал уровень, никогда) — её причина важнее
             if (variants is null && pending.Count > 0 && !taken.Contains(pending[0]) && !_refusedCodes.ContainsKey(pending[0]) && OptionWait(c, pending[0]) is { } ask)
-                notes[row.Id] = group.Length > 0 ? choices[i] = $"{Notes.Core.Brain.Team.TeamPlanner.ForkWait}: {w.Host.Name} — {ask}" : $"{Notes.Core.Brain.Team.TeamPlanner.ForkWait}: {ask}";
+            {
+                var text = group.Length == 0 ? ask.Text : ask.Choice ? $"{w.Host.Name} — {ask.Text}" : $"{w.Host.Name}: {ask.Text}";
+                notes[row.Id] = ask.Choice ? $"{Notes.Core.Brain.Team.TeamPlanner.ForkWait}: {text}" : text;
+                if (group.Length > 0)
+                    choices[i] = notes[row.Id];
+            }
             // В группе — когда строку не держит никто: до того я помогаю
             if (!unread && jade is not null && pending.Count > 0 && !Mates(c, group, row.Id))
             {
@@ -338,16 +345,22 @@ public sealed partial class QuestBehavior
     {
         var now = c.Now;
         foreach (var q in quests.Where(q => q.ParentId == 0 && ByJournal(q.Id, noList)))
+        {
             _journalSeen[q.Id] = null;
+            if (Card(q.Id)?.Quest.Options.FirstOrDefault(o => quests.Any(p => p.Id == o.Id)) is { } part)
+                _journalPart[q.Id] = part.Id;
+        }
         foreach (var id in _journalSeen.Keys.Where(id => quests.All(q => q.Id != id)).ToList())
         {
             var first = _journalSeen[id] is null;
             var since = _journalSeen[id] ??= now;
-            var byTaking = Card(id)?.DoneByTaking == true;
-            if (now - since < JournalGone && !(byTaking && (quests.Count > 0 || first && was.All(q => q.Id == id))))
+            var part = SeenPart(id);
+            var byTaking = Card(part)?.OnTake == true;
+            if (now - since < JournalGone && !(byTaking && (quests.Count > 0 || first && was.All(q => q.Id == id || q.Id == part))))
                 continue;
             _journalSeen.Remove(id);
-            if (byTaking && AskOnce(id))
+            _journalPart.Remove(id);
+            if (byTaking && Card(id)?.CanRedo == true)
             {
                 queue.MarkAsked(c.World.Host.Name, id, done: true);
                 continue;
@@ -358,6 +371,13 @@ public sealed partial class QuestBehavior
                 queue.MarkDoneOnce(id);
         }
     }
+
+    private int SeenPart(int id) => _journalPart.TryGetValue(id, out var part) ? part : id;
+
+    // Повторяемое, что засчитывается само, пропало из журнала, а «сделано» ещё ждёт JournalGone: игра уже даёт его снова — не берём, иначе
+    // отдали бы вещи и деньги второй раз. Может провалиться (время, смерть) — берём: пропасть оно могло и провалившись
+    private bool Finishing(int id)
+        => _journalSeen.TryGetValue(id, out var gone) && gone is not null && Card(SeenPart(id)) is { NoTurnIn: true, FailOnDeath: not true, Quest.TimeLimit: 0 };
 
     // Повторяемое, которое выполняется при взятии: игра даёт его снова, и по её ответу не понять, взял ли, — просим один раз (у варианта
     // «одно из» повторяется его родитель)
@@ -492,7 +512,7 @@ public sealed partial class QuestBehavior
     {
         var run = _queueRun!;
         return run.Rank.Keys.Where(id => c.World.Quests?.Any(q => q.Id == id) != true && !run.Queue.IsStuck(id, c.Now)
-                                         && run.Queue.Asked(c.World.Host.Name, id) is null)
+                                         && run.Queue.Asked(c.World.Host.Name, id) is null && !Finishing(id))
             .Select(id => Card(id)?.Quest).OfType<QuestInfo>().ToList();
     }
 
@@ -534,8 +554,9 @@ public sealed partial class QuestBehavior
                 : run.Queue.Stuck.TryGetValue(id, out var stuck) && run.Queue.IsStuck(id, c.Now) ? $"застряло: {stuck.Why}"
                 : c.World.Quests?.Any(q => q.Id == id) == true ? $"{LinkTitle(id)} взято — жду"
                 : code is 4 or 5 ? $"{LinkTitle(id)}: {QuestRefusals.Text(code.Value, Card(id))} — сдайте готовое: бот сдаёт только из очереди, добавьте готовые задания в очередь"
+                : code is 18 && QuestChoices.Owner(id, Card) is var owner && owner != id ? $"{LinkTitle(id)} — вариант задания {LinkTitle(owner)}: уберите строку и добавьте его"
                 : code is not (null or 15) ? $"{LinkTitle(id)}: {QuestRefusals.Text(code.Value, Card(id))}"
-                : path is { Side.Count: > 0 } ? $"ждёт выбора игрока: {string.Join(", ", path.Side.Select(LinkTitle))}"
+                : path is { Side.Count: > 0 } ? $"добавьте одно из заданий: {string.Join(", ", path.Side.Select(LinkTitle))}"
                 : code is 15 ? $"{LinkTitle(id)}: {QuestRefusals.Text(15, Card(id))}"
                 : $"{LinkTitle(id)} придёт само после прошлого звена";
         }
@@ -579,6 +600,12 @@ public sealed partial class QuestBehavior
             _queueIdleSince = null;
             return false;
         }
+        if (run.Rank.Keys.Any(Finishing))
+        {
+            Status = "очередь: жду — задание засчитывается само";
+            _queueIdleSince = null;
+            return false;
+        }
         // У участника задание строки засчитается само — ждём его: своё я сделал, а строка не закрыта
         if (run.Group.Length > 0 && _mates.FirstOrDefault(m => m.Waits && m.Rows.Count > 0) is { } waits)
         {
@@ -596,7 +623,7 @@ public sealed partial class QuestBehavior
         // Уже ждём выбора игрока, и ничего не поменялось
         var choice = ChoiceText(run);
         if (choice is not null && _choiceWait == (run.Version, gathered))
-            return WaitChoice(c, group, choice);
+            return WaitChoice(c, group, choice.Value);
         // В группе свой сбор — на табло сразу: новую очередь соберёт тот, кто первым дождётся, из сборов всех
         if (_queueIdleSince is null && gathered && group is not null)
             _team!.PublishFill(new MemberFill(c.World.Host.Name, c.World.Host.Level, CollectMine(c, quests)), c.Now);
@@ -647,7 +674,7 @@ public sealed partial class QuestBehavior
         if (choice is not null)
         {
             _choiceWait = (run.Version, gathered);
-            return WaitChoice(c, group, choice);
+            return WaitChoice(c, group, choice.Value);
         }
         var text = byPlayer ? "Очередь убрана — останавливаюсь" : QueueEnd(run.Queue, gathered, auto);
         if (run.Group.Length > 0 && _team is not null)
@@ -658,24 +685,40 @@ public sealed partial class QuestBehavior
         return c.RequestStop(text);
     }
 
-    // Что в очереди ждёт выбора игрока (в группе — и у остальных): «строка — варианты»; ничего — null
-    private string? ChoiceText(QueueRun run)
+    // Что в очереди ждёт выбора игрока (в группе — и у остальных): «строка — варианты» и сами строки; ничего — null
+    private (string Text, ICollection<int> Rows)? ChoiceText(QueueRun run)
     {
         var ids = run.Queue.State.Rows.Select(r => r.Id).ToList();
-        var asks = run.Group.Length > 0 && _facts is { } mine
+        var asks = (run.Group.Length > 0 && _facts is { } mine
             ? _mates.Append(mine).Select(m => m.InRows(ids)).SelectMany(m => m.Choices).Select(a => (Row: ids[a.Key], Ask: a.Value))
-            : run.Waits.Where(run.Queue.Notes.ContainsKey).Select(id => (Row: id, Ask: run.Queue.Notes[id]));
+            : run.Waits.Where(run.Queue.Notes.ContainsKey).Select(id => (Row: id, Ask: run.Queue.Notes[id])))
+            .Where(a => a.Ask.StartsWith(Notes.Core.Brain.Team.TeamPlanner.ForkWait)).ToList();
         var text = string.Join("; ", asks.OrderBy(a => ids.IndexOf(a.Row)).ThenBy(a => a.Ask, StringComparer.Ordinal)
             .Select(a => $"{ShownTitle(a.Row)}: {a.Ask.Substring(Notes.Core.Brain.Team.TeamPlanner.ForkWait.Length).TrimStart(':', ' ')}"));
-        return text.Length > 0 ? text : null;
+        return text.Length > 0 ? (text, asks.Select(a => a.Row).ToHashSet()) : null;
+    }
+
+    // Строки очереди и почему каждая ждёт. В группе строку держит и другой: что мешает ему — по его фактам
+    private List<(int Id, string Text)> RowWhys(QuestQueue queue)
+    {
+        var notes = queue.Notes;
+        var ids = queue.State.Rows.Select(r => r.Id).ToList();
+        var members = _queueRun!.Group.Length > 0 && _facts is { } mine ? _mates.Append(mine).Select(m => m.InRows(ids)).ToList() : [];
+        string Why(int id) => notes.TryGetValue(id, out var note) ? note : Notes.Core.Brain.Team.TeamPlanner.RowWhy(members, ids.IndexOf(id)) ?? "делать нечего";
+        return ids.Select(id => (id, $"{ShownTitle(id)} — {Why(id)}")).ToList();
     }
 
     // Делать нечего, пока игрок не выберет на странице: не останавливаемся, стоим вне зон мобов, которые нападают сами; напали на своего —
     // помогаем. В Telegram и лог — один раз на ожидание (в группе — от одного участника). Выбрал — очередь поменялась, план посчитает шаг
-    private bool WaitChoice(BrainContext c, string? group, string choice)
+    private bool WaitChoice(BrainContext c, string? group, (string Text, ICollection<int> Rows) wait)
     {
+        var choice = wait.Text;
         if (_queueRun!.Queue.TakeChoiceNotice(c.Now))
-            c.Alarm($"quest-choice-{choice}", $"{(group is null ? "" : $"Группа {group}: ")}Очередь: жду вашего выбора на странице заданий — {choice}. Выберете — продолжу сам");
+        {
+            var rest = RowWhys(_queueRun.Queue).Where(r => !wait.Rows.Contains(r.Id)).Select(r => r.Text).ToList();
+            c.Alarm($"quest-choice-{choice}", $"{(group is null ? "" : $"Группа {group}: ")}Очередь: жду вашего выбора на странице заданий — {choice}. Выберете — продолжу сам"
+                                              + (rest.Count > 0 ? $". Остальные строки тоже ждут: {string.Join("; ", rest)}" : ""));
+        }
         Status = $"очередь: жду вашего выбора на странице заданий — {choice}";
         if (Hitting(c) is { } hit)
             return Strike(c, hit, FightRank.Together);
@@ -698,14 +741,9 @@ public sealed partial class QuestBehavior
     private string QueueEnd(QuestQueue queue, bool gathered, bool auto)
     {
         var rows = queue.State.Rows;
-        var notes = queue.Notes;
-        // В группе строку держит и другой: что мешает ему — по его фактам
-        var ids = rows.Select(r => r.Id).ToList();
-        var members = _queueRun!.Group.Length > 0 && _facts is { } mine ? _mates.Append(mine).Select(m => m.InRows(ids)).ToList() : [];
-        string Why(int id) => notes.TryGetValue(id, out var note) ? note : Notes.Core.Brain.Team.TeamPlanner.RowWhy(members, ids.IndexOf(id)) ?? "делать нечего";
         var text = rows.Count > 0
             ? $"Очередь: делать больше нечего (сделано строк {queue.DoneCount}); ждут: "
-              + string.Join("; ", rows.Select(r => $"{ShownTitle(r.Id)} — {Why(r.Id)}"))
+              + string.Join("; ", RowWhys(queue).Select(r => r.Text))
             : queue.DoneCount > 0 || _closed.Count > 0 ? $"Очередь пройдена: сделано строк {queue.DoneCount}"
             : auto ? "Очередь пуста"
             : "Очередь пуста — добавьте квесты на странице заданий (вкладка «Очередь») или включите там «Собирать автоматически по окончании»";
@@ -759,6 +797,7 @@ public sealed partial class QuestBehavior
         _handed.Clear();
         _donePrev = [];
         _journalSeen.Clear();
+        _journalPart.Clear();
         _byJournal.Clear();
         _whereOf.Clear();
         _unreadSince = null;

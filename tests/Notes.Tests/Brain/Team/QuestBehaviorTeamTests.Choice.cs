@@ -112,6 +112,50 @@ public partial class QuestBehaviorTeamTests
         Assert.False(queue.Notes.ContainsKey(510));
     }
 
+    // Повторяемый вариант без сдачи NPC: у обоих побыл в журнале и пропал — никто не просит второй раз, группа дожидается «сделано»
+    [Fact]
+    public void Queue_Group_OneOf_RepeatableCollectIsTakenOnce()
+    {
+        static QuestInfo Pay(int id) => Variant(id) with { Goal = QuestGoals.Collect, AwardNpc = 0, Monsters = [], Items = [new QuestTarget(900, 5, null)] };
+        var parent = OneOf() with { Options = [Pay(511), Pay(512)] };
+        _cardOf = id => id == 510 ? new QuestCard(parent) { ByNpc = false, CanRedo = true, RecordsDone = false }
+            : id is 511 or 512 ? new QuestCard(Pay(id)) { ByNpc = false } : null;
+        var queue = GroupQueue(510);
+        Add("Альфа", 0x100, AtElder, quest: false);
+        Add("Бета", 0x200, AtElder, quest: false);
+        Choose(queue, "Альфа", 511);
+        Choose(queue, "Бета", 512);
+        var seen = new HashSet<Member>();
+        for (var i = 0; i < 300 && _team.Stopped("1") is null; i++)
+        {
+            Round();
+            foreach (var m in _members)
+                if (m.World.Quests!.Count > 0)
+                    m.World.Quests = [];
+                else if (!seen.Contains(m) && m.Actions.Calls.LastOrDefault(c => c.StartsWith("accept-task ")) is { } call && seen.Add(m))
+                    m.World.Quests = [parent, Pay(int.Parse(call.Substring("accept-task ".Length)))];
+        }
+
+        Assert.All(_members, m => Assert.Single(m.Actions.Calls, c => c.StartsWith("accept-task")));
+        Assert.Equal((1, 0), (queue.DoneCount, queue.State.Rows.Count));
+    }
+
+    // Ни один вариант Бете не подходит: причина с ником и стоп, а не ожидание выбора
+    [Fact]
+    public void Queue_Group_OneOf_NoneFits_IsAReason()
+    {
+        _cardOf = id => id == 510 ? new QuestCard(OneOf()) { ByNpc = false } : id is 511 or 512 ? new QuestCard(Variant(id)) { ByNpc = true, MinLevel = 90 } : null;
+        var queue = GroupQueue(510);
+        Add("Альфа", 0x100, AtElder, quest: false).World.Level = 95;
+        Add("Бета", 0x200, AtElder, quest: false);
+        Choose(queue, "Альфа", 511);
+        for (var i = 0; i < 60 && _team.Stopped("1") is null; i++)
+            Round(1);
+
+        Assert.Contains("Бета: ни один вариант не подходит: «Вариант 511» — с 90 уровня", _team.Stopped("1"));
+        Assert.DoesNotContain("жду вашего выбора", Assert.Single(_alerts));
+    }
+
     // Гамме игра задание не даст никогда — её выбора не ждём, она помогает
     [Fact]
     public void Queue_Group_OneOf_HelperIsNotAsked()

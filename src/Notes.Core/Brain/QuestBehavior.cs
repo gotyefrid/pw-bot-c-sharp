@@ -1384,6 +1384,9 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             run is null ? null : q => QueueLink(c, q) is { } link ? (run.Rank[link], run.LinkAt[link]) : null, _guide.Prepared, s => StonesFor(c, s)?.ReadyAt)
             with { Learn = c.Learn, Digging = _mineId, NothingToDig = _nothingToDig, AtEdge = _atEdge, Guarded = _guardedTime is { } g && c.Now - g.Last < DigLimit, Errand = c.Errand ?? (run is not null && _unreadSince is not null ? Unread : null), Fighting = c.Fight.Phase == FightPhase.Fighting, Revives = c.Settings.PartyHeal.Revive, Flushing = run is not null && _flushing, Rows = run?.Held ?? [], Links = run?.Links, Edits = run?.Edits, RowIds = run?.RowIds,
                 Choices = run?.Choices ?? new Dictionary<int, string>() };
+        // Засчитывается само и уже пропало из журнала — группа ждёт меня, а не встаёт
+        if (run?.Rank.Keys.Any(Finishing) == true)
+            facts = facts with { Waits = true };
         // Журнал сменился после плана (сдал или взял у NPC, план — на следующем ходу): шаги старого плана с новым журналом врут — сданное
         // выглядит «сдать, а не может», и группа откладывала строку у всех и уходила к другой, пока остальные ещё не сдали. Шаги и
         // журнал — с прошлого хода, до нового плана
@@ -1837,14 +1840,17 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
                 ? option with { GiverNpc = option.GiverNpc != 0 ? option.GiverNpc : quest.GiverNpc } : null;
 
     // Чего бот ждёт от игрока, чтобы взять «одно из» (выбрать вариант; выбранный бот делать не умеет); null — можно брать
-    private string? OptionWait(BrainContext c, int id)
+    // Choice — есть из чего выбрать кнопками на странице; нет — это обычная причина, ждать нажатия незачем
+    private (string Text, bool Choice)? OptionWait(BrainContext c, int id)
     {
         if (Card(id)?.Quest is not { Options.Count: > 0 } quest)
             return null;
+        var fit = QuestChoices.Fit(quest, Card, c.World.Host.Class, c.World.Host.Level);
         if (Option(c, quest) is { } option)
-            return QuestRules.CannotDo(option, c.Settings.Quests) is { } cannot ? $"вариант {QuestPlanner.Title(option)}: {cannot} — возьмите его сами или выберите другой" : null;
-        return QuestChoices.Fit(quest, Card, c.World.Host.Class, c.World.Host.Level) is { Count: > 0 } fit
-            ? string.Join(" или ", fit.Select(QuestPlanner.Title)) : $"у задания {QuestPlanner.Title(quest)} ни один вариант не подходит по уровню или классу";
+            return QuestRules.CannotDo(option, c.Settings.Quests) is not { } cannot ? null
+                : ($"вариант {QuestPlanner.Title(option)}: {cannot} — возьмите его сами{(fit.Count > 1 ? " или выберите другой" : "")}", fit.Count > 1);
+        return QuestChoices.NoneFits(quest, Card, c.World.Host.Class, c.World.Host.Level) is { } none ? (none, false)
+            : (string.Join(" или ", fit.Select(QuestPlanner.Title)), true);
     }
 
     // Задание, которое выполняется при взятии, в журнал не попало, а игра отвечает «уже сдано» (дневное — «сегодня уже нельзя») —
@@ -1856,7 +1862,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     // Выполнилось при взятии: сняли плату или пришла награда
     private bool Paid(BrainContext c, int task)
         => Card(task) is { OnTake: true } card
-           && (card.NeedMoney is > 0 and var price && _dealBefore.Money is { } before && c.World.Host.Money is { } now && before - now == price
+           && (card.Price is > 0 and var price && _dealBefore.Money is { } before && c.World.Host.Money is { } now && before - now == price
                || RewardsHave(c, task) > _dealBefore.Rewards);
 
     private int RewardsHave(BrainContext c, int task)
@@ -2153,6 +2159,17 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
                 return true;
             }
             _hellos = 0;
+            // Пока здоровались, игрок выбрал другой вариант — берём его, а не прежний
+            var asked = DeferKey(_dealTask, _dealAccept);
+            if (asked != _dealTask && _queueRun is { } run && Card(asked)?.Quest is { } parent
+                && QuestChoices.Option(parent, QuestChoices.Made(run.Queue.State.Picks, c.World.Host.Name, _chosen), Card, c.World.Host.Class, c.World.Host.Level) is { } now
+                && now.Id != _dealTask)
+            {
+                c.Log.Info($"Задания: выбран другой вариант — {QuestPlanner.Title(now)}");
+                c.Send(new NpcDialogCloseAction());
+                (_stage, _plan) = (Stage.Idle, null);
+                return true;
+            }
             _dealBefore = (c.World.Host.Money, RewardsHave(c, _dealTask));
             var sent = c.Send(_dealAccept ? new NpcAcceptTaskAction(_dealTask) : new NpcReturnTaskAction(_dealTask, RewardChoice(c, quests)));
             // Вызов не удался — мог и дойти: тоже считаем просьбой
@@ -2179,8 +2196,8 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             _tries = 0;
             (_offers, _plan) = (null, null);
             // Мелькнёт в журнале и пропадёт, пока идёт разговор, — QueueTick увидит, что оно там было
-            if (_dealOnce && has)
-                _journalSeen[key] = null;
+            if (_dealAccept && has && (_dealOnce || ByJournal(key, c.World.QuestsDone is null)))
+                (_journalSeen[key], _journalPart[key]) = (null, _dealTask);
             else if (_dealOnce)
                 _queueRun?.Queue.MarkAsked(c.World.Host.Name, key, done: true);
             if (instant || !_dealAccept)

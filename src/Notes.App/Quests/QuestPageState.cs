@@ -335,7 +335,7 @@ internal static class QuestPageState
             id => journal.FirstOrDefault(q => q.Id == id) is { } q ? GoalProgress(QueueJson.CurrentPart(journal, id) ?? q, world, lookup) : null)
             { Nick = world.Host.Name, Current = id => QueueJson.CurrentPart(journal, id), Inside = id => Card(id) is { } c ? conn.Where(c).Inside : null,
                 Prepared = PreparedQuests.Links(conn.Prepared, journal, world.Host.Level), Stones = Stones(conn, world),
-                ChainsReading = conn.ChainsKnown && chains is null };
+                ChainsReading = conn.ChainsKnown && chains is null, ItemName = lookup.Name };
         var view = QueueJson.Build(facts, open);
         var (available, taken) = QueueJson.Outside(facts, world.AvailableQuests ?? [], world.Quests ?? [], mates);
         view["available"] = available;
@@ -436,6 +436,7 @@ internal static class QuestPageState
             Prepared = PreparedQuests.Links(c.Prepared, journal, w.Host.Level),
             Stones = Stones(c, w),
             ChainsReading = c.ChainsKnown && chains is null,
+            ItemName = lookup.Name,
         }, journal, w.AvailableQuests ?? []);
     }
 
