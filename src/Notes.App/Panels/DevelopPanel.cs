@@ -76,7 +76,7 @@ public sealed class DevelopPanel : ObservableObject
         }
     }
 
-    // Переключатель «Авто, под вещи / Своя раскачка»: слушаем только включённую половину — погашенную WPF пишет и при смене вкладки,
+    // Переключатель «Фулл-кон / Своя раскачка»: слушаем только включённую половину — погашенную WPF пишет и при смене вкладки,
     // в настройки прошлого персонажа
     public bool ByGear { get => !OwnPlan; set => Choose(value, own: false); }
     public bool OwnPlan { get => _settings().Develop.OwnPlan; set => Choose(value, own: true); }

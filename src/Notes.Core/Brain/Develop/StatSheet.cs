@@ -37,7 +37,7 @@ public sealed class StatSheet
         [(Stat.Strength, "Сила"), (Stat.Agility, "Ловкость"), (Stat.Vitality, "Выносливость"), (Stat.Energy, "Интеллект")];
 
     /// <summary>Как бот вкладывает — заголовок окна.</summary>
-    public const string Title = "Под вещи своего класса, остальное — в выносливость";
+    public const string Title = "Фулл-кон: под вещи своего класса, остальное — в выносливость";
     /// <summary>Почему посчитать нельзя (класс или требования вещей неизвестны); null — можно.</summary>
     public string? Problem { get; private init; }
     public IReadOnlyList<StatLine> Lines { get; private init; } = [];

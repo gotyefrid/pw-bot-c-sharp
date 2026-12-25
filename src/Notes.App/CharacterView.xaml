@@ -1291,7 +1291,7 @@
                       ToolTip="Свободные очки характеристик бот вкладывает сам — в «Выполнении квестов» и «Бить мобов», вне боя, — как выбрано ниже. Вложенное не вынуть: выключено — очки не трогает" />
             <Border Background="{StaticResource Track}" CornerRadius="9" Padding="3" Margin="0,8,0,0" HorizontalAlignment="Left">
               <StackPanel Orientation="Horizontal">
-                <RadioButton Style="{StaticResource Segment}" Content="Авто, под вещи" IsChecked="{Binding Develop.ByGear}"
+                <RadioButton Style="{StaticResource Segment}" Content="Фулл-кон" IsChecked="{Binding Develop.ByGear}"
                              ToolTip="Столько, чтобы надевалась любая вещь своего класса своего уровня (под будущую вещь — заранее), остальное — в выносливость" />
                 <RadioButton Style="{StaticResource Segment}" Content="Своя раскачка" IsChecked="{Binding Develop.OwnPlan}"
                              IsEnabled="{Binding Develop.CanPlan}" ToolTipService.ShowOnDisabled="True"
