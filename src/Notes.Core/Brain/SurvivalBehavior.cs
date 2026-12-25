@@ -19,7 +19,8 @@ public interface IPotionFallback
 /// Выжить: банка HP, когда HP ниже порога в % (и банка HP готова); банка MP, когда MP ниже порога в % — если такие
 /// банки включены. Пьём выбранную банку, «Авто» — самую слабую подходящую по уровню;
 /// банка этого вида на перезарядке (из памяти) — не жмём, проверим на следующем ходу. Выбранной нет в сумке — пишем в лог (раз за сессию) и переходим на «Авто»;
-/// не хватает уровня — пишем (раз за сессию) и пьём «Авто», выбор не трогаем.
+/// не хватает уровня — пишем (раз за сессию) и пьём «Авто», выбор не трогаем. Банки, нужные заданиям очереди, не пьём (лишние — можно),
+/// кроме HP, когда других нет.
 /// </summary>
 public sealed class SurvivalBehavior : IBehavior, IPotionFallback
 {
@@ -62,6 +63,18 @@ public sealed class SurvivalBehavior : IBehavior, IPotionFallback
             return false;
         }
 
+        // Нужное заданию не пьём: лишнее или другую банку. Другой HP нет — пьём и его: жизнь дороже
+        var kept = false;
+        if (_policy.Choose(c.World with { Inventory = c.Spare(i => PotionPolicy.Fits(i, kind)) }, kind, chosen, out _, out _) is { } spare)
+            potion = spare;
+        else if (kind == PotionKind.Hp)
+            kept = true;
+        else
+        {
+            c.Say("potion-kept-" + kind, $"{reason}, но банки {kind} в сумке нужны заданию — не пью", LogLevel.Warning, 600);
+            return false;
+        }
+
         var action = new UseItemAction(potion, ItemUse.Potion, kind);
         if (c.Runner.IsPending(action.Key))
             return false;
@@ -69,6 +82,8 @@ public sealed class SurvivalBehavior : IBehavior, IPotionFallback
         c.Log.Info($"{reason} — пью банку {potion.Name ?? "tid " + potion.Tid}");
         if (!c.Submit(action))
             return false;
+        if (kept)
+            c.DrankKept.Add(potion.Tid);
 
         Status = $"пью банку {kind}";
         return true;

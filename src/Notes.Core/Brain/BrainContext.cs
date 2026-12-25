@@ -144,9 +144,25 @@ public sealed class BrainContext
     /// <summary>
     /// Что не продавать и не убирать в банк, хоть и в списках (<paramref name="listed"/>): нужно заданиям (<see cref="QuestGuide.Kept"/>).
     /// </summary>
-    public IReadOnlyCollection<uint> Keep(Func<InventoryItem, bool> listed)
-        => KeepOf is { } keep && World.Inventory.Where(listed).Select(i => i.Tid).ToHashSet() is { Count: > 0 } tids ? keep(World, tids) : [];
-    internal Func<WorldState, IReadOnlyCollection<uint>, IReadOnlyCollection<uint>>? KeepOf { get; init; }
+    public IReadOnlyCollection<uint> Keep(Func<InventoryItem, bool> listed) => Reserve(listed).Keys.ToHashSet();
+
+    /// <summary>То же с числом: сколько каждого предмета нужно заданиям в сумке (<see cref="QuestGuide.Needed"/>).</summary>
+    public IReadOnlyDictionary<uint, int> Reserve(Func<InventoryItem, bool> listed)
+        => NeededOf is { } needed && World.Inventory.Where(listed).Select(i => i.Tid).ToHashSet() is { Count: > 0 } tids ? needed(World, tids) : new Dictionary<uint, int>();
+    internal Func<WorldState, IReadOnlyCollection<uint>, IReadOnlyDictionary<uint, int>>? NeededOf { get; init; }
+
+    /// <summary>Из <paramref name="listed"/> в сумке — то, чего больше, чем нужно заданиям: это можно выпить или скормить.</summary>
+    public IReadOnlyList<InventoryItem> Spare(Func<InventoryItem, bool> listed)
+    {
+        var reserve = Reserve(listed);
+        return World.Inventory.Where(i => listed(i) && (!reserve.TryGetValue(i.Tid, out var need) || World.Inventory.Where(x => x.Tid == i.Tid).Sum(x => x.Count) > need)).ToList();
+    }
+
+    /// <summary>
+    /// Нужные заданию банки, которые выпили, потому что других не было: заново их не покупаем, пока других банок HP снова нет, — иначе
+    /// бот пил бы и покупал по кругу.
+    /// </summary>
+    public HashSet<uint> DrankKept { get; } = [];
 
     /// <summary>Что нужно для уровня скилла (номер, уровень с 1) — из клиента (<see cref="SkillNeedReader"/>); null — не знаем: учим попыткой.</summary>
     public Func<int, int, SkillNeed?>? SkillNeed { get; init; }

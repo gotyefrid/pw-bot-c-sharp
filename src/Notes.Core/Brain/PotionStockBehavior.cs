@@ -46,6 +46,10 @@ public sealed class PotionStockBehavior : IBehavior, IMultiStepBehavior
     // Не продал и 1: деньги и свободные ячейки тогда; пока не выросли — не идём; сказали ли в Telegram
     private (int Money, int Free)? _broke;
     private bool _told;
+    // Банки, нужные заданиям очереди: в «держать» не входят
+    private static readonly TimeSpan ReserveEvery = TimeSpan.FromSeconds(3);
+    private DateTime _reserveAt;
+    private IReadOnlyDictionary<uint, int>? _reserve;
 
     public string Name => "банки";
     public string? InMiddle => _stage != Stage.Idle || _deal is not null ? "покупаю банки" : null;
@@ -55,16 +59,18 @@ public sealed class PotionStockBehavior : IBehavior, IMultiStepBehavior
     public readonly record struct Need(PotionKind Kind, int Count, bool Urgent);
 
     /// <summary>Сколько банок этого вида в сумке перс может пить (по уровню).</summary>
-    public static int Have(WorldState w, PotionKind kind)
-        => w.Inventory.Where(i => PotionPolicy.Fits(i, kind) && i.Potion!.RequiredLevel <= w.Host.Level).Sum(i => i.Count);
+    /// <param name="reserve">Сколько каких нужно заданиям: их не считаем.</param>
+    public static int Have(WorldState w, PotionKind kind, IReadOnlyDictionary<uint, int>? reserve = null)
+        => w.Inventory.Where(i => PotionPolicy.Fits(i, kind) && i.Potion!.RequiredLevel <= w.Host.Level).GroupBy(i => i.Tid)
+            .Sum(g => Math.Max(0, g.Sum(i => i.Count) - (reserve is not null && reserve.TryGetValue(g.Key, out var need) ? need : 0)));
 
     /// <summary>Чего не хватает до «держать»; банки этого вида не пьём или «держать» 0 — не покупаем.</summary>
-    public static IReadOnlyList<Need> Needs(WorldState w, PotionSettings p)
+    public static IReadOnlyList<Need> Needs(WorldState w, PotionSettings p, IReadOnlyDictionary<uint, int>? reserve = null)
     {
         var needs = new List<Need>();
         foreach (var (kind, use, keep) in new[] { (PotionKind.Hp, p.UseHp, p.KeepHp), (PotionKind.Mp, p.UseMp, p.KeepMp) })
         {
-            var have = Have(w, kind);
+            var have = Have(w, kind, reserve);
             if (use && keep > 0 && have < keep)
                 needs.Add(new Need(kind, keep - have, have * 10 < keep));
         }
@@ -90,7 +96,10 @@ public sealed class PotionStockBehavior : IBehavior, IMultiStepBehavior
         if (_stage != Stage.Idle)
             return Bag(c, attacked);
 
-        var needs = Needs(w, c.Settings.Potions);
+        // Запас заданий — раз в ReserveEvery и только когда журнал уже в снимке: ради банок его не читаем
+        if (c.Now - _reserveAt >= ReserveEvery)
+            (_reserveAt, _reserve) = (c.Now, w.Quests is null ? null : c.Reserve(i => i.Potion is not null));
+        var needs = Needs(w, c.Settings.Potions, _reserve);
         if (needs.Count == 0 || c.Now < _retryAt)
         {
             Done(c);

@@ -98,7 +98,7 @@ public static class BotModes
             Settings = settings.Clone(), Stats = stats, GoneResources = gone, DrainMark = drainMark, Alert = alert,
             Land = land, KilledByPlayer = killedByPlayer, Masters = masters ?? quests?.Masters, Catalog = catalog, Vendors = vendors, SkillNeed = skillNeed, SkillsOfClass = skillsOfClass, Teachers = teachers,
             RewardGear = rewardGear ?? quests?.RewardGear ?? new RewardGearData(),
-            KeepOf = quests is null ? null : (w, listed) => quests.Kept(w, (groups ?? GroupBoard.Shared).GroupOf(w.Host.Name), listed),
+            NeededOf = quests is null ? null : (w, listed) => quests.Needed(w, (groups ?? GroupBoard.Shared).GroupOf(w.Host.Name), listed),
             MapWay = mapWay ?? (quests is null ? MapWay.None : new MapWay(quests.Points.Maps)), LandNow = landNow, TownPoint = townPoint, Teleport = new WayTeleport(jumps),
         };
         var tools = gatherTools ?? [];

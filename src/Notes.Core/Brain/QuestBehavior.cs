@@ -64,43 +64,59 @@ public sealed record QuestGuide(GuidePoints Points, IReadOnlyDictionary<int, Que
     /// подготовленных квестов, которые в ней стоят или взяты. Решаем только про <paramref name="listed"/> — что стоит в списках и лежит в сумке: в режимах без
     /// заданий журнала в снимке нет, и ради них он читается отдельно (<see cref="Journal"/>). Прочитать не вышло — бережём.
     /// </summary>
-    public IReadOnlyCollection<uint> Kept(WorldState w, string group, IReadOnlyCollection<uint> listed)
+    public IReadOnlyCollection<uint> Kept(WorldState w, string group, IReadOnlyCollection<uint> listed) => Needed(w, group, listed).Keys.ToHashSet();
+
+    /// <summary>То же, что <see cref="Kept"/>, с числом: сколько каждого держать в сумке (сумма по заданиям; камни подготовленных — все).</summary>
+    public IReadOnlyDictionary<uint, int> Needed(WorldState w, string group, IReadOnlyCollection<uint> listed)
     {
+        var needed = new Dictionary<uint, int>();
         var asked = Prepared.Where(q => q.Stones.Any(listed.Contains)).ToList();
-        var rows = new[] { Queue, group.Length > 0 ? GroupQueue?.Invoke(group) : null }.OfType<QuestQueue>().SelectMany(q => q.State.Rows).ToList();
-        if (listed.Count == 0 || asked.Count == 0 && rows.Count == 0)
-            return [];
-        var ids = rows.Select(r => r.Id).ToHashSet();
+        var states = new[] { Queue, group.Length > 0 ? GroupQueue?.Invoke(group) : null }.OfType<QuestQueue>().Distinct().Select(q => q.State).Where(s => s.Rows.Count > 0).ToList();
+        if (listed.Count == 0 || asked.Count == 0 && states.Count == 0)
+            return needed;
+        var ids = states.SelectMany(s => s.Rows).Select(r => r.Id).ToHashSet();
         var journal = w.Quests;
-        var kept = rows.Count == 0 ? [] : NeededBy(rows, journal ??= Journal?.Invoke(), w.Host.Class, listed);
-        return kept.Concat(asked.Where(q => q.Ids.Any(ids.Contains) || (journal ??= Journal?.Invoke()) is null || Quests.PreparedQuests.Taken(q, journal).Count > 0)
-            .SelectMany(q => q.Stones)).ToHashSet();
+        foreach (var item in states.Count == 0 ? [] : NeededBy(states, journal ??= Journal?.Invoke(), w, listed))
+            needed[item.Tid] = (needed.TryGetValue(item.Tid, out var more) ? more : 0) + item.Need;
+        // В сумке заданий часть уже лежит
+        foreach (var tid in needed.Keys.ToList())
+            needed[tid] = Math.Max(0, needed[tid] - w.QuestItemCount(tid));
+        foreach (var stone in asked.Where(q => q.Ids.Any(ids.Contains) || (journal ??= Journal?.Invoke()) is null || Quests.PreparedQuests.Taken(q, journal).Count > 0)
+                     .SelectMany(q => q.Stones))
+            needed[stone] = int.MaxValue;
+        return needed;
     }
 
-    // Из listed — предметы целей взятых заданий очереди и то, без чего не взять задание строки. Чьё взятое (звено какой строки), не
-    // узнать — бережём
-    private IEnumerable<uint> NeededBy(IReadOnlyList<QuestQueueRow> rows, IReadOnlyList<QuestInfo>? journal, int? cls, IReadOnlyCollection<uint> listed)
+    // Из listed — предметы целей взятых заданий очереди и то, без чего не взять задание строки, а у цепочки — и её несделанные звенья.
+    // Чьё взятое (звено какой строки), не узнать — бережём
+    private IEnumerable<QuestTarget> NeededBy(IReadOnlyList<QuestQueueState> states, IReadOnlyList<QuestInfo>? journal, WorldState w, IReadOnlyCollection<uint> listed)
     {
+        var rows = states.SelectMany(s => s.Rows).ToList();
+        var done = w.QuestsDone?.Where(d => !d.Failed).Select(d => d.Id).ToHashSet() ?? [];
+        var have = done.Concat(journal?.Select(q => q.Id) ?? []).ToHashSet();
+        var chains = Chains?.Invoke();
+        var links = chains is null ? null : states.SelectMany(s => s.Rows.Where(r => r.Chain)
+            .SelectMany(r => chains.Path(r.Id, w.Host.Class, QuestChoices.Chosen(s.Picks, w.Host.Name, have)).Links)).ToHashSet();
         foreach (var quest in journal?.Where(q => q.Goal == QuestGoals.Collect && q.Items.Any(i => listed.Contains(i.Tid))) ?? [])
         {
             var root = quest;
             for (var depth = 0; depth < 8 && root.ParentId != 0 && journal!.FirstOrDefault(q => q.Id == root.ParentId) is { } parent; depth++)
                 root = parent;
-            if (rows.Any(r => r.Id == root.Id || r.Id == quest.Id || r.Chain && Chains?.Invoke()?.Path(r.Id, cls, new HashSet<int>())?.Links.Contains(root.Id) != false))
+            if (rows.Any(r => r.Id == root.Id || r.Id == quest.Id || r.Chain && links?.Contains(root.Id) != false))
                 foreach (var item in quest.Items)
-                    yield return item.Tid;
+                    yield return item;
         }
-        foreach (var row in rows.Where(r => journal?.Any(q => q.Id == r.Id) != true))
+        foreach (var id in rows.Select(r => r.Id).Concat(links?.Where(l => !done.Contains(l)) ?? []).Distinct().Where(id => journal?.Any(q => q.Id == id) != true))
         {
-            if (!_toTake.TryGetValue(row.Id, out var needs) && Card?.Invoke(row.Id) is { } card)
-                _toTake[row.Id] = needs = card.NeedItems?.Select(i => i.Tid).ToList() ?? [];
-            foreach (var tid in needs ?? [])
-                yield return tid;
+            if (!_toTake.TryGetValue(id, out var needs) && Card?.Invoke(id) is { } card)
+                _toTake[id] = needs = card.NeedItems ?? [];
+            foreach (var item in needs ?? [])
+                yield return item;
         }
     }
 
     // Что нужно, чтобы взять задание (номер → предметы): записи заданий не меняются
-    private readonly Dictionary<int, IReadOnlyList<uint>> _toTake = [];
+    private readonly Dictionary<int, IReadOnlyList<QuestTarget>> _toTake = [];
 
     /// <summary>Прочитать журнал заданий сейчас, мимо снимка; null — не вышло или читать нечем.</summary>
     public Func<IReadOnlyList<QuestInfo>?>? Journal { get; init; }

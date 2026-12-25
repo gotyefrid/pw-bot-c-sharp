@@ -222,6 +222,20 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, b
             return false;
         }
 
+        // Нужное заданию не скармливаем: лишнее или другой корм
+        var spare = c.Spare(i => i.IsPetFood);
+        if (spare.All(i => i.Tid != food.Tid))
+        {
+            var needed = $"корм {(food.Name is { } own ? $"«{own}»" : "в сумке")} нужен заданию";
+            food = _feeding.Choose(c.World with { Inventory = spare }, settings.Food, out _);
+            if (food is null)
+            {
+                c.Say("pet-food", $"Пет голоден, но {needed}, а другого нет", LogLevel.Warning, 60);
+                return false;
+            }
+            why = why.Length > 0 || settings.Food.Length > 0 ? needed : "";
+        }
+
         var feed = new UseItemAction(food, ItemUse.PetFood);
         if (c.Runner.IsPending(feed.Key))
             return false;
