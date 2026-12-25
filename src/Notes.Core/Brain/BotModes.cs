@@ -200,7 +200,7 @@ public static class BotModes
         var combat = new CombatBehavior(area: home.InArea);
         var afterDeath = new DeathReturnBehavior(home.FarmSpot);
         return new BotBrain(context,
-            [keeper, home, afterDeath, new RepairBehavior(home.FarmSpot, SavedRepairNpc), new StartTripBehavior(home), new ExpDrainBehavior(new DeathDrain(afterDeath), home.FarmSpot), new SurvivalBehavior(), new PartyBuffBehavior(), new UselessCastBehavior(), new FarmStanceBehavior(home), new PetSkillBehavior(), new PetBehavior(home.Center), new MeditationBehavior(home.FarmSpot, MeditationPoint), new TicketBehavior(), new StashBehavior(), new SellBehavior(), new PotionStockBehavior(), new WearBestBehavior(), new DevelopBehavior(home: home.FarmSpot, stay: NotFromGroup(groups)), new GatherBehavior(tools, new FarmAreaScope(home)),
+            [keeper, home, afterDeath, new RepairBehavior(home.FarmSpot, SavedRepairNpc), new StartTripBehavior(home), new ExpDrainBehavior(new DeathDrain(afterDeath), home.FarmSpot), new SurvivalBehavior(), new PartyBuffBehavior(), new UselessCastBehavior(), new FarmStanceBehavior(home), new PetSkillBehavior(), new PetBehavior(home.Center, airPost: c => home.HostInArea(c, c.World.Host.Position)), new MeditationBehavior(home.FarmSpot, MeditationPoint), new TicketBehavior(), new StashBehavior(), new SellBehavior(), new PotionStockBehavior(), new WearBestBehavior(), new DevelopBehavior(home: home.FarmSpot, stay: NotFromGroup(groups)), new GatherBehavior(tools, new FarmAreaScope(home)),
              combat, new LootBehavior(), new ReturnBehavior(home)],
             main: combat);
     }

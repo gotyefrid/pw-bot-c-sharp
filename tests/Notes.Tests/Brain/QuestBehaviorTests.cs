@@ -2723,6 +2723,30 @@ public class QuestBehaviorTests
         Assert.Contains(_actions.Calls, c => c.Contains("сесть") && c.Contains("посадки"));
     }
 
+    [Theory]
+    [InlineData(null)] // пета нет
+    [InlineData(1)]    // остался наземный
+    public void FlightWithoutFight_PetIsLeftAlone(int? summoned)
+    {
+        // 70 из 76 смен пета были после перелёта без единого боя: в пути звали летающего, а на посадке меняли на наземного. Раненого
+        // наземного внизу тоже не лечим: за ним пришлось бы лететь вниз
+        _settings.Pet.Enabled = true;
+        _world.AddSkill(new ClassSkills().HealPet);
+        _world.Quests = [KillMoths(3)];
+        _points[(int)Moth] = [new Position(1000, 0, 0)];
+        _world.Flying = true;
+        _world.Position = new Position(0, 50, 0);
+        _world.SetPets(summoned, new PetInCage(1, 0.2f, 0) { Habitat = Habitat.Ground }, new PetInCage(2, 1, 0) { Habitat = Habitat.Air });
+
+        for (var i = 0; i < 20; i++)
+        {
+            Tick();
+            _world.Position = _world.Position with { X = _world.Position.X + 5 };
+        }
+
+        Assert.All(_actions.Calls, c => Assert.StartsWith("drive (1000", c));
+    }
+
     [Fact]
     public void Landing_WrongPetIsSwappedOnlyOnGround_FightWaits()
     {

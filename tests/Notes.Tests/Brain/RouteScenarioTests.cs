@@ -1864,18 +1864,22 @@ public class RouteScenarioTests
     }
 
     [Fact]
-    public void GatheringSummonsPetForWhereHostIs()
+    public void GatheringSummonsFlyingPetOnlyForFightInAir()
     {
-        // Пет общий с фармом мобов; стартовали в воздухе — зовём летающего
+        // Пет общий с фармом мобов; в перелёте боя нет — летающего не зовём (на посадке его сразу меняли бы), напал летающий — зовём
         _settings.Pet.Enabled = true;
         AirRoute(0, 300);
         _world.Flying = true;
         _world.SetPets(null, new PetInCage(1, 1, 0) { Name = "Скорпион", Habitat = Habitat.Ground },
             new PetInCage(2, 1, 0) { Name = "Пчела", Habitat = Habitat.Air });
 
-        Tick();
+        for (var i = 0; i < 8; i++)
+            Tick();
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("summon"));
 
-        Assert.Equal(["summon 2"], _actions.Calls);
+        _world.Replace(_world.AddMob(0x80000002, "Ястреб", 5, targetWid: FakeWorld.HostWid), m => m with { Habitat = Habitat.Air });
+        Tick();
+        Assert.Contains("summon 2", _actions.Calls);
     }
 
     private static PetInCage Bee() => new(2, 1, 0) { Name = "Пчела", Habitat = Habitat.Ground | Habitat.Air };

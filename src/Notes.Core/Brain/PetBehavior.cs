@@ -23,7 +23,10 @@ namespace Notes.Core.Brain;
 /// у главного дела, пета зовём позже); null — по <paramref name="retreat"/> и <paramref name="stepAside"/>.</param>
 /// <param name="stepAside">Центра нет, а пет не призвался — отойти на 5–20 м (подальше от воды) и звать там (сбор ресурсов); false —
 /// звать снова там, где стоим («Следовать»: держимся за главным).</param>
-public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, bool stepAside = false, TimeSpan? pauseAfterFailedSummon = null) : IBehavior
+/// <param name="airPost">Перс в полёте на своём месте, а не в пути («Бить мобов»: центр фарма в воздухе), — летающего пета зовём и без боя;
+/// null — полёт без боя всегда перелёт.</param>
+public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, bool stepAside = false, TimeSpan? pauseAfterFailedSummon = null,
+    Func<BrainContext, bool>? airPost = null) : IBehavior
 {
     // Боя нет столько — отзываем (не сразу: моб мог отойти на шаг, лут ещё собирается)
     private static readonly TimeSpan CalmBeforeRecall = TimeSpan.FromSeconds(3);
@@ -67,8 +70,7 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, b
         var calm = false;
         if (settings.OnlyForFight && c.Runner.Capabilities.Has(Capability.RecallPet))
         {
-            // Бой — кто-то бьёт перса или пета, бой/лут уже идёт или сбор позвал пета заранее (у ресурса агрессивные мобы)
-            if (c.Aggressor is not null || c.Fight.Busy || c.PetAhead)
+            if (Needed(c))
                 _calmSince = null;
             else
             {
@@ -93,6 +95,12 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, b
         }
         else if (settings.OnlyForFight)
             c.Say("pet-no-recall", "«Пет только на время боя»: на этом сервере отзыв пета не найден — пет остаётся призванным", LogLevel.Warning, 3600);
+
+        // Перелёт без боя: летающего не зовём и на него не меняем — на посадке почти всегда нужен наземный, сменили бы снова. Наземного,
+        // что остался внизу, и лечить не летим: игра уберёт его сама
+        if (c.World.Host.Flying == true && !Needed(c) && airPost?.Invoke(c) != true
+            && (!pet.IsSummoned || pet.Summoned is { Habitat: not null } left && !left.Lives(Habitat.Air)))
+            return false;
 
         var where = PetPicker.Where(c.World.Host, c.Water);
         var inCage = PetPicker.Pick(pet, settings, where, out var problem);
@@ -224,6 +232,11 @@ public sealed class PetBehavior(Func<BrainContext, Position?>? retreat = null, b
         Status = "кормлю пета";
         return c.Submit(feed);
     }
+
+    // Пет нужен для боя: кто-то бьёт перса или пета, бой/лут уже идёт, моб выбран (заявка на бой) или сбор позвал пета заранее (у ресурса
+    // агрессивные мобы)
+    private static bool Needed(BrainContext c)
+        => c.Aggressor is not null || c.Fight.Busy || c.PetAhead || c.Fight.Orders.Any;
 
     /// <summary>
     /// Перед взлётом: пет «только на время боя» призван, а боя нет (и он не нужен заранее) — сначала отозвать, потом взлетать.
