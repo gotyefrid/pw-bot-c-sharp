@@ -1530,7 +1530,7 @@ public partial class QuestBehaviorTeamTests
 
         Assert.Equal("Бета не вернулся за 1 мин, группа стоит", _team.Stopped("1"));
         // Письмо одно, хотя сторож пати заметил его первым: кто, что группа стоит и что нажать
-        Assert.Equal("Группа 1: Бета не вернулся за 1 мин, группа стоит. Вернётся — нажмите «Старт» группы", Assert.Single(_alerts));
+        Assert.Equal("Группа 1: Бета не вернулся за 1 мин, группа стоит. Вернётся — нажмите «Старт группы» в меню персонажа", Assert.Single(_alerts));
         Assert.Equal([1204], queue.State.Rows.Select(r => r.Id));
         Assert.Null(_team.Current("1"));
     }
@@ -1553,7 +1553,7 @@ public partial class QuestBehaviorTeamTests
         for (var i = 0; i < 30 && _team.Stopped("1") is null; i++)
             Round(5);
         Assert.Equal("Бета: бот остановлен, группа стоит", _team.Stopped("1"));
-        Assert.Equal("Группа 1: Бета: бот остановлен, группа стоит. Запустите его или уберите из группы, потом нажмите «Старт» группы",
+        Assert.Equal("Группа 1: Бета: бот остановлен, группа стоит. Запустите его или уберите из группы, потом нажмите «Старт группы» в меню персонажа",
             Assert.Single(_alerts));
         Assert.Equal([1204], queue.State.Rows.Select(r => r.Id));
     }
@@ -1852,7 +1852,7 @@ public partial class QuestBehaviorTeamTests
 
         Assert.DoesNotContain(alpha.Log, e => e.Message.Contains("дальше сам") || e.Message.StartsWith("Задания: «Мотыльки»"));
         Assert.Equal("Бета: бот остановлен, группа стоит", _team.Stopped("1"));
-        Assert.Equal("Группа 1: Бета: бот остановлен, группа стоит. Запустите его или уберите из группы, потом нажмите «Старт» группы",
+        Assert.Equal("Группа 1: Бета: бот остановлен, группа стоит. Запустите его или уберите из группы, потом нажмите «Старт группы» в меню персонажа",
             Assert.Single(_alerts));
     }
 

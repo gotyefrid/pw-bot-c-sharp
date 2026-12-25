@@ -26,6 +26,9 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        // Маленький экран: окно не больше рабочей области
+        Width = Math.Min(Width, SystemParameters.WorkArea.Width);
+        Height = Math.Min(Height, SystemParameters.WorkArea.Height);
         _host = new MainViewModel(AppDomain.CurrentDomain.BaseDirectory, new WindowDialogs(this));
         DataContext = _host;
         foreach (var tab in _host.Tabs)
@@ -112,6 +115,9 @@ public partial class MainWindow : Window
             e.Handled = true;
         }
     }
+
+    // Правый щелчок — только меню: без этого список заодно выбрал бы вкладку, а меню — и для невыбранной
+    private void TabRightDown(object sender, MouseButtonEventArgs e) => e.Handled = true;
 
     private void SelectionChanged(object? sender, PropertyChangedEventArgs e)
     {

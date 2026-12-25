@@ -92,7 +92,7 @@ public sealed record AddChip(string Nick, ICommand Command);
 public sealed class GroupCardVm : ObservableObject
 {
     private readonly GroupPanel _panel;
-    private string _title = "", _summary = "", _hint = "", _warning = "", _step = "", _startText = "Старт группы";
+    private string _title = "", _summary = "", _hint = "", _warning = "", _step = "";
     private Brush _tone = GroupColors.OfTone(GroupTone.Gray);
     private bool _mine, _started, _keepLeader = true;
     private int _wait;
@@ -103,7 +103,6 @@ public sealed class GroupCardVm : ObservableObject
         Id = id;
         Badge = id.ToString();
         Color = GroupColors.OfGroup(id);
-        StartStopCommand = new RelayCommand(() => _panel.Run(new GroupRequest(_started ? GroupDo.Stop : GroupDo.Start, Id, "", [], 0)));
         DisbandCommand = new RelayCommand(() => _panel.Disband(Id));
     }
 
@@ -113,7 +112,6 @@ public sealed class GroupCardVm : ObservableObject
     public ObservableCollection<GroupMemberVm> Members { get; } = [];
     public ObservableCollection<AddChip> Addable { get; } = [];
     public bool HasAddable => Addable.Count > 0;
-    public ICommand StartStopCommand { get; }
     public ICommand DisbandCommand { get; }
 
     public string Title { get => _title; private set => SetProperty(ref _title, value); }
@@ -126,7 +124,8 @@ public sealed class GroupCardVm : ObservableObject
     public bool HasHint => _hint.Length > 0;
     public string Warning { get => _warning; private set { if (SetProperty(ref _warning, value)) OnPropertyChanged(nameof(HasWarning)); } }
     public bool HasWarning => _warning.Length > 0;
-    public string StartText { get => _startText; private set => SetProperty(ref _startText, value); }
+    /// <summary>Пока боты группы стоят: где их запустить.</summary>
+    public string StartHint => $"Боты стоят. Запустить: правый щелчок по персонажу вверху → «Старт группы\u00A0{Id}»";
     public bool IsStarted => _started;
     public bool Mine { get => _mine; private set => SetProperty(ref _mine, value); }
 
@@ -167,7 +166,6 @@ public sealed class GroupCardVm : ObservableObject
         Warning = view.Warning ?? "";
         Step = TeamView.StepText(view, view.StepQuest is { } s && _panel.ConnectionOf(info.Members) is { } conn ? conn.LevelsLater(s.Quest, s.Root) : default);
         _started = view.Started;
-        StartText = view.Started ? "Стоп группы" : "Старт группы";
         OnPropertyChanged(nameof(IsStarted));
         if (_keepLeader != info.KeepLeader)
         {

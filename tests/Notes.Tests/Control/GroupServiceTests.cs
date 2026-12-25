@@ -248,6 +248,27 @@ public class GroupServiceTests
     }
 
     [Fact]
+    public void Group_menu_items_are_enabled_only_when_there_is_someone_to_start_or_stop()
+    {
+        (bool Start, bool Stop) Menu(int group = 1) => (_service.CanStart(group), _service.CanStop(group));
+        _service.Run(R(GroupDo.Create, nicks: ["Альфа", "Бета"]), "т");
+        Assert.Equal((true, false), Menu());
+
+        // Работают не все — можно и то и другое; чужой (Гамма) не в счёт
+        _host.TabList[0] = _host.TabList[0] with { Running = true };
+        _host.TabList[2] = _host.TabList[2] with { Running = true };
+        Assert.Equal((true, true), Menu());
+        _host.TabList[1] = _host.TabList[1] with { Running = true };
+        Assert.Equal((false, true), Menu());
+
+        // Останавливается, не подключён — запускать некого; группы нет — ничего нельзя
+        _host.TabList[0] = _host.TabList[0] with { Running = false, Stopping = true };
+        _host.TabList[1] = _host.TabList[1] with { Running = false, Connected = false };
+        Assert.Equal((false, false), Menu());
+        Assert.Equal((false, false), Menu(0));
+    }
+
+    [Fact]
     public void Start_reports_why_a_bot_did_not_start()
     {
         _service.Run(R(GroupDo.Create, nicks: ["Альфа", "Бета"]), "т");

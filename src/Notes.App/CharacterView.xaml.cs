@@ -3,6 +3,7 @@ using System.Collections.Specialized;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -29,6 +30,7 @@ public partial class CharacterView : UserControl
         InitializeComponent();
         _model = model;
         DataContext = model;
+        GroupCards.ItemsSource = new CompositeCollection { new CollectionContainer { Collection = model.GroupPanel.Cards }, model.GroupPanel };
 
         var clicker = model.Clicker;
         clicker.EditRequested += () => new StepWindow { Owner = Owner, DataContext = clicker }.ShowDialog();
@@ -257,6 +259,18 @@ public partial class CharacterView : UserControl
     {
         if (ItemsControl.ContainerFromElement((ItemsControl)sender, (DependencyObject)e.OriginalSource) is ListViewItem)
             _model.Route.EditSelected();
+    }
+
+    private void RouteTableSized(object sender, SizeChangedEventArgs e) => Stretch(RouteTable, RouteWhat);
+
+    private void ClickerTableSized(object sender, SizeChangedEventArgs e) => Stretch(ClickerTable, ClickerWhat, ClickerWhen);
+
+    // Колонки с текстом делят поровну всю ширину таблицы, что осталась от остальных колонок и полосы прокрутки
+    private static void Stretch(ListView table, params GridViewColumn[] text)
+    {
+        var others = ((GridView)table.View).Columns.Except(text).Sum(c => c.Width);
+        foreach (var column in text)
+            column.Width = Math.Max(80, (table.ActualWidth - others - 30) / text.Length);
     }
 
     // Esc в таблице маршрута — снять выбор: «Старт» пойдёт с ближайшей точки

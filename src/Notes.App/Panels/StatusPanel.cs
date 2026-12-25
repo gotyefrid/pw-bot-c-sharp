@@ -5,7 +5,7 @@ using Notes.Core.World;
 
 namespace Notes.App.Panels;
 
-/// <summary>Состояние на вкладке «Бот»: персонаж (HP, MP), цель, пет и коротко о снимке.</summary>
+/// <summary>Полоса состояния над вкладками: персонаж (HP, MP), цель, пет; коротко о снимке — на вкладке «Бот».</summary>
 public sealed class StatusPanel : ObservableObject
 {
     private string _hostName = "—";
@@ -26,29 +26,16 @@ public sealed class StatusPanel : ObservableObject
     private string _mpText = "—";
     public string MpText { get => _mpText; private set => SetProperty(ref _mpText, value); }
 
-    private bool _hasTarget;
-    public bool HasTarget { get => _hasTarget; private set => SetProperty(ref _hasTarget, value); }
+    /// <summary>Имя цели или почему его нет (канал управления).</summary>
+    public string TargetName { get; private set; } = "Нет цели";
 
-    private string _targetName = "Нет цели";
-    public string TargetName { get => _targetName; private set => SetProperty(ref _targetName, value); }
+    private string _targetLine = "Нет цели";
+    /// <summary>«Цель: Волк · HP 120 · … · бьёт вас» или «Нет цели».</summary>
+    public string TargetLine { get => _targetLine; private set => SetProperty(ref _targetLine, value); }
 
-    private string _targetDetails = "";
-    public string TargetDetails { get => _targetDetails; private set => SetProperty(ref _targetDetails, value); }
-
-    private bool _hasPet;
-    public bool HasPet { get => _hasPet; private set => SetProperty(ref _hasPet, value); }
-
-    private string _petTitle = "Пета нет";
-    public string PetTitle { get => _petTitle; private set => SetProperty(ref _petTitle, value); }
-
-    private double _petHpPercent;
-    public double PetHpPercent { get => _petHpPercent; private set => SetProperty(ref _petHpPercent, value); }
-
-    private string _petHpText = "";
-    public string PetHpText { get => _petHpText; private set => SetProperty(ref _petHpText, value); }
-
-    private string _petDetails = "";
-    public string PetDetails { get => _petDetails; private set => SetProperty(ref _petDetails, value); }
+    private string _petLine = "Пета нет";
+    /// <summary>«Пет: Волк · 95 % · сыт», «Пет не призван» или «Пета нет».</summary>
+    public string PetLine { get => _petLine; private set => SetProperty(ref _petLine, value); }
 
     private string _snapshotInfo = "";
 
@@ -66,17 +53,13 @@ public sealed class StatusPanel : ObservableObject
         MpText = h.MaxMp is null ? $"{h.Mp}" : $"{h.Mp} / {h.MaxMp}";
 
         var target = w.Target;
-        HasTarget = target is not null;
         TargetName = target?.Name ?? (h.TargetWid == 0 ? "Нет цели" : "Цель вне списка мобов");
-        TargetDetails = target is null ? "" : $"HP {target.Hp} · {target.Offset} · {StateText(target, w)}";
+        TargetLine = target is null ? TargetName : $"Цель: {target.Name} · HP {target.Hp} · {target.Offset} · {StateText(target, w)}";
 
         var pet = w.Pet;
         var active = pet?.ActiveCage is int cage ? pet.InCage(cage) : null;
-        HasPet = active is not null;
-        PetTitle = pet is null ? "Пета нет" : active is null ? "Пет не призван" : $"Пет · {active.Name ?? $"клетка {active.Cage}"}";
-        PetHpPercent = active?.HpPercent ?? 0;
-        PetHpText = active is null ? "" : $"{active.HpPercent} %";
-        PetDetails = active is null ? "" : active.IsHungry ? "голоден" : "сыт";
+        PetLine = pet is null ? "Пета нет" : active is null ? "Пет не призван"
+            : $"Пет: {active.Name ?? $"клетка {active.Cage}"} · {active.HpPercent} % · {(active.IsHungry ? "голоден" : "сыт")}";
 
         SnapshotInfo = $"мобов рядом {w.Mobs.Count(m => !m.IsDead)} · лута {w.GroundItems.Count}";
     }
@@ -90,14 +73,8 @@ public sealed class StatusPanel : ObservableObject
         HpText = "—";
         MpPercent = 0;
         MpText = "—";
-        HasTarget = false;
-        TargetName = "Нет цели";
-        TargetDetails = "";
-        HasPet = false;
-        PetTitle = "Пета нет";
-        PetHpPercent = 0;
-        PetHpText = "";
-        PetDetails = "";
+        TargetName = TargetLine = "Нет цели";
+        PetLine = "Пета нет";
         SnapshotInfo = "";
     }
 

@@ -264,6 +264,14 @@ public sealed class GroupService(GroupBook book, IGroupHost host, GroupBoard boa
         return $"{nick} выходит из пати";
     }
 
+    /// <summary>«Старт группы» есть кого запускать: клиент подключён, а бот стоит. Нет такой группы — нет.</summary>
+    public bool CanStart(int id) => TabsOf(id).Any(t => t.Connected && !t.Running && !t.Stopping);
+
+    /// <summary>«Стоп группы» есть кого останавливать.</summary>
+    public bool CanStop(int id) => TabsOf(id).Any(t => t.Running);
+
+    private IEnumerable<GroupTabInfo> TabsOf(int id) => (Book.ById(id)?.Members ?? []).Select(TabOf).OfType<GroupTabInfo>();
+
     private string StartStop(int id, bool start)
     {
         var group = Book.ById(id) ?? throw new ControlException($"Нет группы {id}");

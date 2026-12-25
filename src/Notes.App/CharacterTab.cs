@@ -18,6 +18,7 @@ using Notes.Core.Brain.Quests;
 using Notes.Core.Clicker;
 using Notes.Core.Calls;
 using Notes.Core.Clients;
+using Notes.Core.Control;
 using Notes.Core.GameFiles;
 using Notes.Core.Incidents;
 using Notes.Core.Logging;
@@ -225,6 +226,9 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         CancelLaunchCommand = new RelayCommand(CancelLaunch, () => IsLaunching);
         LaunchOwnCommand = new RelayCommand(LaunchOwn, () => CanOpenCharacters && _wanted is not null);
 
+        StartGroupCommand = new RelayCommand(() => GroupPanel.Run(new GroupRequest(GroupDo.Start, GroupId, "", [], 0)), () => GroupService.CanStart(GroupId));
+        StopGroupCommand = new RelayCommand(() => GroupPanel.Run(new GroupRequest(GroupDo.Stop, GroupId, "", [], 0)), () => GroupService.CanStop(GroupId));
+
         _groupBook.Changed += RefreshGroupBadge;
         _log.Info("Запущено");
     }
@@ -399,6 +403,12 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     /// <summary>Персонаж — выбранный лидер своей группы (корона на вкладке).</summary>
     public bool IsGroupLeader => CharacterNick is { } nick && _groupBook.Of(nick) is { } g && string.Equals(g.Members[0], nick, StringComparison.OrdinalIgnoreCase);
 
+    // Меню вкладки: все персонажи её группы (пункты видны, только если она в группе)
+    public string StartGroupText => $"Старт группы {GroupId} · все персонажи";
+    public string StopGroupText => $"Стоп группы {GroupId} · все персонажи";
+    public ICommand StartGroupCommand { get; }
+    public ICommand StopGroupCommand { get; }
+
     /// <summary>Вкладка «Группа» — общая у всех вкладок окна (одна модель на окно).</summary>
     public Panels.GroupPanel GroupPanel { get; internal set; } = null!;
 
@@ -413,6 +423,8 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         OnPropertyChanged(nameof(GroupId));
         OnPropertyChanged(nameof(InGroup));
         OnPropertyChanged(nameof(GroupNumber));
+        OnPropertyChanged(nameof(StartGroupText));
+        OnPropertyChanged(nameof(StopGroupText));
         OnPropertyChanged(nameof(GroupBrush));
         OnPropertyChanged(nameof(IsGroupLeader));
     });

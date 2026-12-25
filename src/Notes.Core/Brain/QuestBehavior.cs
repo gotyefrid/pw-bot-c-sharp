@@ -1523,8 +1523,8 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         var notBack = _team!.NotBack(group);
         foreach (var gone in notBack)
             _groups?.MarkNoticed(gone.Nick);
-        var then = notBack.All(a => a.Why is "бот остановлен" or "бот не в заданиях") ? "Запустите его или уберите из группы, потом нажмите «Старт» группы"
-            : "Вернётся — нажмите «Старт» группы";
+        var then = notBack.All(a => a.Why is "бот остановлен" or "бот не в заданиях") ? "Запустите его или уберите из группы, потом нажмите «Старт группы» в меню персонажа"
+            : "Вернётся — нажмите «Старт группы» в меню персонажа";
         if (_team.TakeStopNotice(group))
             c.Alarm("group-stop", notBack.Count > 0 ? $"Группа {group}: {stop}. {then}" : $"Группа {group}: {stop} — группа остановлена");
         c.RequestStop($"Группа {group}: {stop}");
