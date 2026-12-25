@@ -597,6 +597,18 @@ public sealed class LearnErrandTests
         Assert.Contains("ищу другого учителя", Log);
     }
 
+    // Есть только учитель чужой ветви — не идём
+    [Fact]
+    public void ForeignBranchTeacher_NoTrip()
+    {
+        OnlyInHeaven();
+        _teachers[0] = _teachers[0] with { Branch = 2 };
+        _world.Status = 30;
+        Tick(60);
+        Assert.Equal(0, Trips);
+        Assert.Empty(_alerts);
+    }
+
     // Умер и потерял уровень: учёба 25-го второй раз не наступит — в окне 30-й
     [Fact]
     public void LevelLost_NoteTellsRealNext()

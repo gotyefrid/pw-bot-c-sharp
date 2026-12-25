@@ -289,6 +289,9 @@ public sealed class DevelopBehavior(Func<BrainContext, Spot?>? home = null, Func
                 SkillNote = new DevelopNote("Скиллы не учу: учителя ещё не прочитаны (нужен любой NPC рядом)", DevelopNoteKind.Waiting);
                 return false;
             }
+            // Учителя другой ветви стоят на своей карте, пускают ли туда чужих — не проверено: не ходим
+            if (w.Host.Status is { } status)
+                teachers = teachers.Where(t => t.Branch == 0 || t.Branch == status / 10).ToList();
             // Чему не учит никто (пустышки в описаниях, скиллы только по событиям) — не в счёт
             skills = skills.Where(s => teachers.Any(t => t.Skills.Contains(s.Id))).ToList();
         }

@@ -234,11 +234,10 @@ public sealed class LearnErrand(Func<BrainContext, Spot?>? home)
         }
         var best = maps.Where(x => x.Count == maps.Max(m => m.Count)).ToList();
         var near = best.Where(x => x.Place.Map == here).ToList();
-        // На другой карте время пути не посчитать — своя ветвь (учителя обеих учат одному и тому же), потом ближайшая дверь
-        var branch = (w.Host.Status ?? 0) / 10;
+        // На другой карте время пути не посчитать — ближайшая дверь
         var pick = near.Count > 0
             ? c.Teleport.Quickest(c, near.Select(x => x.Place.At).ToList()).At is var at ? near.First(x => x.Place.At == at) : near[0]
-            : best.OrderBy(x => x.Teacher.Branch == branch ? 0 : x.Teacher.Branch == 0 ? 1 : 2).ThenBy(x => c.MapWay.Maps.Door(here, x.Place.Map, w.Host.Position, w.Host.Level)?.Center.HorizontalDistanceTo(w.Host.Position) ?? 0).First();
+            : best.OrderBy(x => c.MapWay.Maps.Door(here, x.Place.Map, w.Host.Position, w.Host.Level)?.Center.HorizontalDistanceTo(w.Host.Position) ?? 0).First();
         (_teacher, _place) = (pick.Teacher, pick.Place);
         c.Log.Info($"Скиллы: пора учиться, доступно {ready.Count} — иду к {pick.Teacher.Name}"
                    + (pick.Place.Map == here ? $" ({pick.Place.At.HorizontalDistanceTo(w.Host.Position):0} м)" : $" на карту «{c.MapWay.Maps.Name(pick.Place.Map)}»"));
