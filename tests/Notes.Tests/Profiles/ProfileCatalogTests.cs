@@ -133,7 +133,7 @@ public class ProfileCatalogTests
         Assert.Equal([(115, 50), (113, 70), (116, 80), (1381, 70)], profile.Data.Skills.Heal.Select(h => (h.Skill, h.Below)));
         Assert.Equal([18, 548], profile.Data.Skills.Revive);
         Assert.Equal(0x57u, profile.Data.Packets.ReviveAcceptCommand);
-        Assert.Equal(0xCA8u, profile.Data.Host.ReviveOffer);
+        Assert.Equal(0xCB8u, profile.Data.Host.ReviveOffer);
         Assert.Equal(0x20u, profile.Data.World.Npcs.SlotArray);
         // Выбор цели — метод персонажа: this берётся из памяти, «снять цель» — он же с нулём
         var select = profile.Data.Functions[GameFunctions.SelectTarget];

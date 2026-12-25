@@ -249,7 +249,7 @@ public class SceneObstaclesTests
     // всей карте и в квадрате с лишними файлами (у 1.4.6 в квадрате 1 списка нет вовсе — все 72 файла лишние)
     [Theory]
     [InlineData("comeback136", "NOTES_COMEBACK136_DIR", 13738, 38, 547, 62)]
-    [InlineData("comeback146", "NOTES_COMEBACK146_DIR", 22985, 1, 0, 72)]
+    [InlineData("comeback146", "NOTES_COMEBACK146_DIR", 22991, 1, 0, 72)]
     [InlineData("pwclassic136", "NOTES_PWCLASSIC136_DIR", 13736, 11, 58, 1)]
     public void RealClientTakesModelsFromGameList(string server, string variable, int listed, int tile, int models, int skipped)
     {

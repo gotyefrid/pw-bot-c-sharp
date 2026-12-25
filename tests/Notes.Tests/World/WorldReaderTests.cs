@@ -158,8 +158,8 @@ public class WorldReaderTests
     {
         // Сервер, где пати ещё не найдена (пусто в профиле), — пати не читаем
         var json = new ProfileCatalog().ReadJson("comeback146");
-        Assert.Contains("\"team\": \"0x910\"", json);
-        var unknown = ProfileJson.Parse(json.Replace("\"team\": \"0x910\"", "\"team\": \"\""));
+        Assert.Contains("\"team\": \"0x920\"", json);
+        var unknown = ProfileJson.Parse(json.Replace("\"team\": \"0x920\"", "\"team\": \"\""));
         BuildWorld(profile: unknown);
 
         Assert.Null(Reader(unknown).ReadParty());
@@ -753,7 +753,7 @@ public class WorldReaderTests
     {
         // Адреса пассивных скиллов в профиле нет — список пуст, активные читаются как раньше
         var json = new ProfileCatalog().ReadJson("comeback146");
-        var profile = ProfileJson.Parse(json.Replace("\"passiveSkills\": \"0x1A64\"", "\"passiveSkills\": \"\""));
+        var profile = ProfileJson.Parse(json.Replace("\"passiveSkills\": \"0x1A74\"", "\"passiveSkills\": \"\""));
         Assert.Equal(0u, profile.Host.PassiveSkills);
         BuildWorld(profile: profile);
 

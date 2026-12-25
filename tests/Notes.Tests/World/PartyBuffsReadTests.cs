@@ -120,7 +120,7 @@ public class PartyBuffsReadTests
 
     // Значки бафов у участников пати: тот же класс, что персонаж (host.buffs), смещение своё у каждого клиента
     [Theory]
-    [InlineData("comeback146", 0x444u)]
+    [InlineData("comeback146", 0x454u)]
     [InlineData("comeback136", 0x394u)]
     [InlineData("pwclassic136", 0x374u)]
     public void Profile_offset(string id, uint expected) => Assert.Equal(expected, new ProfileCatalog().Load(id).Data.Player.Buffs);
