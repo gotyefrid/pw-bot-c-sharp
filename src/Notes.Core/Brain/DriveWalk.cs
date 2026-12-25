@@ -223,8 +223,20 @@ public sealed class DriveWalk
         return c.Replace(new DriveAction(goal, options)) is SubmitStatus.Sent or SubmitStatus.AlreadyPending;
     }
 
-    /// <summary>Забыть свои ходы и походы: перс встаёт, ход свободен (перед «привет» NPC игра принимает «стоять» одним ходом).</summary>
+    /// <summary>
+    /// Бросить поход: перс встаёт, ход свободен (перед «привет» NPC игра принимает «стоять» одним ходом). Поездка через мастера и перенос —
+    /// часть похода и тоже отменяются: иначе окно мастера осталось бы открытым, а продолжать его уже некому.
+    /// </summary>
     public static void Forget(BrainContext c)
+    {
+        c.Teleport.Cancel(c, "поход больше не нужен", "остаюсь");
+        Halt(c);
+    }
+
+    /// <summary>
+    /// Только остановить свои ходы, поездку через мастера не трогать: для неё самой и для тех, кто отошёл посреди чужого похода (лекарь).
+    /// </summary>
+    public static void Halt(BrainContext c)
     {
         foreach (var walking in c.Mine.Where(a => a is MoveAction or DriveAction).ToList())
             c.Forget(walking);

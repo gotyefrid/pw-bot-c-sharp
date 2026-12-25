@@ -10,6 +10,7 @@ using Notes.Core.GameFiles;
 using Notes.Core.Logging;
 using Notes.Core.Profiles;
 using Notes.Core.Settings;
+using Notes.Core.Travel;
 using Notes.Core.World;
 using Notes.Tests.Fakes;
 using Xunit;
@@ -32,6 +33,7 @@ public class LearnTripTests
     private readonly List<string> _alerts = [];
     private readonly List<SkillTeacher> _teachers = [];
     private BotMode _mode = BotMode.LevelUp;
+    private readonly List<TeleportMaster> _masters = [];
     private bool _anywhere;
     // Карты и двери; null — всё в мире
     private GameMaps? _maps;
@@ -97,7 +99,7 @@ public class LearnTripTests
                 { Card = id => id == 1204 ? new QuestCard(Kill(0)) : null, Queue = _queues is null ? null : new QuestQueue(), GroupQueue = _queues is null ? null : _queues.OfGroup },
             land: FakeLand.Flat(), skillNeed: (s, l) => l == 1 ? new SkillNeed(1, 10, 100, 0) : null,
             skillsOfClass: k => [new TeachSkill(k * 10 + 1, $"Первый {k}"), new TeachSkill(k * 10 + 2, $"Второй {k}")],
-            teachers: _ => _teachers, groups: _groups, team: _team, mapWay: _maps is null ? null : new MapWay(_maps));
+            teachers: _ => _teachers, masters: _ => nick == "Альфа" ? _masters : [], groups: _groups, team: _team, mapWay: _maps is null ? null : new MapWay(_maps));
         var member = new Member(world, actions, driver, brain, log);
         _members.Add(member);
         return member;
@@ -736,5 +738,23 @@ public class LearnTripTests
         Until(() => Trip?.City is not null);
         Round(60);
         Assert.True(!(a.Log + b.Log).Contains("занято"), "ИТОГ8\n" + a.Log + "\n---\n" + b.Log);
+    }
+
+    // Альфа провожает двоих и говорит с мастером телепортации; те доучились, и следующий город — уже его: окно мастера не держит
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CityChangesWhileTalkingToMaster(bool master)
+    {
+        Teacher(1, West);
+        Teacher(2, 3000);
+        Teacher(3, 3000);
+        if (master)
+            _masters.Add(new TeleportMaster(4000, "Мастер", new Position(10, 0, 0), [new TeleportPoint(1, 7, "Город", new Position(2900, 0, 0), 200)]));
+        var (a, b, c) = Three(levelC: 25);
+        a.World.Npcs.Add(Npc(4000, 10));
+        Until(() => b.Learned.Length == 2 && c.Learned.Length == 2);
+        Assert.Equal(master, a.World.NpcDialogOpen == true);
+        Until(() => a.Learned.Length == 2);
     }
 }

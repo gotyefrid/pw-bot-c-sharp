@@ -95,7 +95,7 @@ public sealed class PartyHealBehavior(LeaderBoard leaders, Func<BrainContext, bo
         if (plan.Act is not { } act)
         {
             if (c.Mine.OfType<DriveAction>().Any())
-                DriveWalk.Forget(c);
+                DriveWalk.Halt(c);
             _said = null;
             _chase.Clear();
             return _cast.Restore(c);
@@ -160,7 +160,7 @@ public sealed class PartyHealBehavior(LeaderBoard leaders, Func<BrainContext, bo
         var limit = dead ? ChaseDead : ChaseWounded;
         if (c.Now - chase.Since < limit)
             return false;
-        DriveWalk.Forget(c);
+        DriveWalk.Halt(c);
         _chase.Remove(dead);
         foreach (var wid in chase.Wids)
             Pause(c, wid, dead, $"Не догнал {NickOf(c, wid)} за {limit.TotalSeconds:0} с");

@@ -233,7 +233,7 @@ public sealed class TeleportRide
                     return RideStep.Going;
                 return Abandon(c, $"{master.Name} у места из файла клиента нет — иду пешком", master);
             }
-            DriveWalk.Forget(c);
+            DriveWalk.Halt(c);
             _silentSince ??= c.Now;
             // Номер строки — из списка видимого мастера (у мастера по файлу он тот же)
             var p = npc.Teleports?.FirstOrDefault(t => t.Id == point.Id) ?? point;
@@ -310,7 +310,7 @@ public sealed class TeleportRide
 
     private RideStep Stop(BrainContext c, bool closeWindow)
     {
-        DriveWalk.Forget(c);
+        DriveWalk.Halt(c);
         if (closeWindow && Asked)
             c.Send(new NpcDialogCloseAction());
         (_choice, _deal, _walkFails) = (null, null, 0);
