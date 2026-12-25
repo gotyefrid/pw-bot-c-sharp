@@ -162,17 +162,18 @@ public class QuestAutoFillTests
             id => $"З{id}" == elsewhere ? new QuestWhere("Нора", false) : QuestWhere.World, rows, chains, new HashSet<int>(taken.Concat(done ?? []))));
     }
 
-    // Только «Престиж» («Уважение») и «Основные» («Оснв.») — и взятое, и то, что можно взять; остальное — с названием раздела
+    // Только «Престиж» («Уважение»), «Главная линия» и «Основные» («Оснв.») — и взятое, и то, что можно взять; остальное — с названием раздела
     [Theory]
     [InlineData("Престиж", null)]
     [InlineData("Уважение", null)]
+    [InlineData("Главная линия", null)]
     [InlineData("Основные", null)]
     [InlineData("Оснв.", null)]
     [InlineData("Ежедневные", "раздел «Ежедневные» — добавьте сами")]
     [InlineData("Событие", "раздел «Событие» — добавьте сами")]
     [InlineData("Повторяется", "раздел «Повторяется» — добавьте сами")]
     [InlineData(null, "раздел не прочитался — добавьте сами")]
-    public void Only_two_categories_are_gathered(string? category, string? why)
+    public void Only_listed_sections_are_gathered(string? category, string? why)
     {
         foreach (var fill in new[] { Gather(_ => category, [], [10]), Gather(_ => category, [10], []) })
         {
