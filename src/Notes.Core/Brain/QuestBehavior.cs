@@ -479,7 +479,8 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             return c.RequestStop(NothingLeft(c));
         }
 
-        _queueIdleSince = null;
+        (_queueIdleSince, _choiceWait) = (null, null);
+        _queueRun?.Queue.ChoiceOver();
         if (step.Kind == QuestStepKind.Do && _blocked.ContainsKey(step.Quest.Id))
             return StopOrStuck(c, step.Quest, $"Задание {QuestPlanner.Title(step.Quest)}: не дойти ни до одного места цели, других дел нет — останавливаюсь",
                 "не дойти ни до одного места цели");
@@ -953,6 +954,9 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     // Ждём в зоне сильного моба — сначала выйти из неё (дорогу ведёт автопуть, в обход агра); true — отходим. Место выбираем один раз:
     // новое — только если к нему подошёл сильный моб или туда не дойти
     private bool Retreat(BrainContext c, QuestInfo quest, List<NpcInfo> strong)
+        => Retreat(c, strong, "сильного моба", (mob, at) => Guarding(c, quest, mob, at));
+
+    private bool Retreat(BrainContext c, List<NpcInfo> strong, string whom, Func<NpcInfo, Position, string> why)
     {
         var (here, margin) = (c.World.Host.Position, c.Settings.Walk.AggroMargin);
         if (_retreat is { } was && (DangerZones.Guard(strong, was, margin) is not null || _unreachable.Contains(was)
@@ -965,12 +969,12 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             _retreat = WayOut(c, strong, here);
             if (_retreat is null)
             {
-                c.Say("quest-no-way-out", $"Отойти некуда: {Guarding(c, quest, mob, here)}", LogLevel.Warning, 300);
+                c.Say("quest-no-way-out", $"Отойти некуда: {why(mob, here)}", LogLevel.Warning, 300);
                 return false;
             }
-            c.Say($"quest-retreat-{mob.Wid:X8}", $"Отхожу и жду в стороне: {Guarding(c, quest, mob, here)}", seconds: 300);
+            c.Say($"quest-retreat-{mob.Wid:X8}", $"Отхожу и жду в стороне: {why(mob, here)}", seconds: 300);
         }
-        Status += " — отхожу от сильного моба";
+        Status += $" — отхожу от {whom}";
         return DriveWalk.To(c, _retreat.Value, new DriveOptions { What = "месту в стороне от моба", AvoidAggro = true }, choose: false, teleport: false);
     }
 

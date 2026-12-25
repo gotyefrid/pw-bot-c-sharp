@@ -45,7 +45,7 @@ public static class TeamView
                 : hold is { Joining: true } ? "жду, пока все войдут в задания"
                 : hold is not null ? $"жду выпавших до {hold.Until.ToLocalTime():HH:mm} — новый шаг не начинаю"
                 : queue is { State.Rows.Count: 0 } ? EmptyQueue
-                : $"шаг (прикидка): {(step is null ? queue is null ? "общих дел нет" : NothingInQueue : $"{step.Step.What} ({step.Why})")}")
+                : $"шаг (прикидка): {(step is null ? queue is null ? "общих дел нет" : TeamPlanner.ChoiceWait(facts) ?? NothingInQueue : $"{step.Step.What} ({step.Why})")}")
                 + (team.LearnFailed(group, now) is { } failed ? $"; учёба сорвалась: {failed.Why}" : ""),
             Members = view.Members.Select(m => m with
             {

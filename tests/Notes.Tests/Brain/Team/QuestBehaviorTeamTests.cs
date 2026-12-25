@@ -1759,10 +1759,13 @@ public partial class QuestBehaviorTeamTests
         Assert.Equal([1203], queue.State.Rows.Select(r => r.Id));
         Assert.Contains("ждёт выбора игрока: Бета — «Мотыльки» или задание 1205", queue.Notes[1203]);
 
-        // Других дел нет — обычный стоп группы с этой причиной
-        for (var i = 0; i < 40 && _team.Stopped("1") is null; i++)
+        // Других дел нет — группа не встаёт, а ждёт выбора: одно сообщение на всех
+        for (var i = 0; i < 300; i++)
             Round(1);
-        Assert.Contains("ждёт выбора игрока: Бета — «Мотыльки» или задание 1205", _team.Stopped("1"));
+        Assert.Null(_team.Stopped("1"));
+        Assert.Contains("жду вашего выбора на странице заданий", Assert.Single(_alerts));
+        Assert.Contains("Бета — «Мотыльки» или задание 1205", _alerts[0]);
+        Assert.All(_members, m => Assert.Contains("жду вашего выбора", m.Brain.Status));
     }
 
     // Бете задание «мал уровень» (игра: код 7) — он подрастёт, значит строку держит, и группа её откладывает, а не делает без него

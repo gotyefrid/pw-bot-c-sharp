@@ -212,15 +212,82 @@ public class QuestChoiceTests
         Assert.Throws<ControlException>(() => Run("""{"do":"choose","id":60}"""));
     }
 
-    // Вся очередь стоит только из-за выбора — одно сообщение в Telegram с вариантами, как у развилки
-    [Fact]
-    public void Queue_waiting_only_for_choice_tells_once()
+    private int LogOf(string text) => _log.Count(e => e.Message.Contains(text));
+
+    // Вся очередь стоит только из-за выбора — не стоп: стоим, одно сообщение на всё ожидание, лог не растёт; выбрал — продолжает сам
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Queue_waiting_only_for_choice_waits_and_goes_on(bool autoGather)
     {
+        _settings.Quests.AutoGather = autoGather;
         Run("""{"do":"add","id":10}""");
         Ticks(40);
+        var logged = _log.Count;
+        Ticks(3000, 1);
 
-        Assert.Contains("ждёт выбора игрока: «Вариант 11» или «Вариант 12»", Assert.Single(_alerts));
+        Assert.Null(_stopped);
+        Assert.Contains("жду вашего выбора на странице заданий — «Одно из»: «Вариант 11» или «Вариант 12»", Assert.Single(_alerts));
+        Assert.Contains("жду вашего выбора", Brain.Status);
+        Assert.Equal(logged, _log.Count);
+        Assert.DoesNotContain(_actions.Calls, c => c.StartsWith("drive"));
+
+        Run("""{"do":"choose","id":12}""");
+        Ticks(12);
+        Assert.Equal(["accept-task 12"], Accepts.Distinct());
+        Assert.Null(_stopped);
+    }
+
+    // Развилка — так же: ждёт, после выбора берёт ветку
+    [Fact]
+    public void Fork_waits_for_choice_and_goes_on()
+    {
+        foreach (var id in new[] { 1, 2, 3 })
+            Talk(id, Master);
+        _chains = new QuestChains([new QuestLink(1, 0, [], 0, []), new QuestLink(2, 4, [1], 0, []), new QuestLink(3, 5, [1], 0, [])]);
+        _world.QuestsDone = [new QuestDone(1, false)];
+        Run("""{"do":"add","id":1}""");
+        Ticks(200);
+        Assert.Null(_stopped);
+        Assert.Contains("дальше «Задание 2» или «Задание 3»", Assert.Single(_alerts));
+
+        // Первый ход список сданных ещё проверяет — тогда просил и сделанное
+        _actions.Calls.Clear();
+        Run("""{"do":"choose","id":3}""");
+        Ticks(12);
+        Assert.Equal(["accept-task 3"], Accepts.Distinct());
+        Assert.Null(_stopped);
+    }
+
+    // Пока ждали, появилось дело — следующее ожидание новое; ждать нечего — обычный стоп
+    [Fact]
+    public void Second_wait_is_told_again_and_removed_row_stops()
+    {
+        Run("""{"do":"add","id":10}""");
+        Ticks(60);
+        Assert.False(_queue.TakeChoiceNotice(_world.Time));
+        Run("""{"do":"add","id":60}""");
+        Ticks(4);
+        Run("""{"do":"remove","id":60}""");
+        Assert.True(_queue.TakeChoiceNotice(_world.Time));
+        Assert.False(_queue.TakeChoiceNotice(_world.Time.AddMinutes(9)));
+
+        Run("""{"do":"remove","id":10}""");
+        Ticks(40);
         Assert.NotNull(_stopped);
+    }
+
+    // Ждём в зоне моба, который нападает сам, — отходим; потом стоим
+    [Fact]
+    public void Waits_outside_of_aggressive_mobs()
+    {
+        Run("""{"do":"add","id":10}""");
+        _world.Replace(_world.AddMob(0x300, "Волк", 10), m => m with { Aggressive = true, AggroRadius = 12, Level = 1 });
+        Ticks(40);
+
+        Assert.Null(_stopped);
+        Assert.Contains(_actions.Calls, c => c.StartsWith("drive"));
+        Assert.Equal(1, LogOf("Отхожу и жду в стороне: рядом Волк"));
     }
 
     // Цель, которую бот не умеет: выбрал игрок — бот так и пишет и не берёт

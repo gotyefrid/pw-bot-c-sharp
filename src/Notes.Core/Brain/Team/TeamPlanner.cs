@@ -446,6 +446,10 @@ public static class TeamPlanner
     /// <summary>Начало заметки строки, которая ждёт выбора игрока: ветки развилки или варианта «одно из».</summary>
     public const string ForkWait = "ждёт выбора игрока";
 
+    /// <summary>Группе делать нечего, пока игрок не выберет: «ждёт выбора игрока: Ник — X или Y»; выбирать нечего — null.</summary>
+    public static string? ChoiceWait(IEnumerable<QuestFacts> members)
+        => members.SelectMany(m => m.Choices.Values).Distinct().ToList() is { Count: > 0 } asks ? string.Join("; ", asks) + " — выберите в строке очереди" : null;
+
     // Взято, а шага в плане нет: не сделал — сдавать без него нельзя
     private const string NoStep = "взято, а шага нет";
 

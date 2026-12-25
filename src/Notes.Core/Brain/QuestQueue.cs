@@ -109,6 +109,31 @@ public sealed class QuestQueue(IReadOnlyList<QuestQueueRow>? rows = null, QuestQ
             _stuck.TryRemove(stuck.Key, out _);
     }
 
+    // Когда последний раз ждали выбора игрока; не ждём — MinValue
+    private DateTime _choiceAsked;
+    private static readonly TimeSpan ChoiceGap = TimeSpan.FromMinutes(10);
+
+    /// <summary>
+    /// Делать нечего, кроме ждущего выбора игрока (спрашивают каждый ход; в группе — все участники): true один раз за ожидание — написать
+    /// в Telegram. Бой, смерть и дела вокруг ожидание не прерывают (<see cref="ChoiceGap"/>), нашлось дело — <see cref="ChoiceOver"/>.
+    /// </summary>
+    public bool TakeChoiceNotice(DateTime now)
+    {
+        lock (_gate)
+        {
+            var first = now - _choiceAsked > ChoiceGap;
+            _choiceAsked = now;
+            return first;
+        }
+    }
+
+    /// <summary>По очереди снова есть что делать: следующее ожидание выбора — новое.</summary>
+    public void ChoiceOver()
+    {
+        lock (_gate)
+            _choiceAsked = default;
+    }
+
     private QuestGather? _gathered;
     private volatile bool _emptiedByPlayer;
 

@@ -69,7 +69,7 @@ public static class TeamJson
             : live.Count < 2 && stopped is not null ? ("stopped", $"группа остановлена: {stopped}")
             : groupQueue is { State.Rows.Count: 0 } ? ("estimate", TeamView.EmptyQueue)
             : facts.Count < 2 ? ("idle", "в заданиях меньше двух — каждый идёт своим планом")
-            : groupQueue is not null && step is null ? ("estimate", TeamView.NothingInQueue)
+            : groupQueue is not null && step is null ? ("estimate", TeamPlanner.ChoiceWait(facts) ?? TeamView.NothingInQueue)
             : guess ? ("estimate", stand ? StandPhase : OnePhase)
             : ("estimate", step is null ? "общих дел нет" : "прикидка: общий шаг ещё не начат");
         var at = task?.At ?? step?.Step.At;

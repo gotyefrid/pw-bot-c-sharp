@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Brain;
+using Notes.Core.Brain.Team;
 using Notes.Core.World;
 using Xunit;
 
@@ -64,6 +65,33 @@ public partial class QuestBehaviorTeamTests
 
         Assert.Contains("accept-task 511", alpha.Actions.Calls);
         Assert.Contains($"accept-task {betaPick}", beta.Actions.Calls);
+    }
+
+    // Долго ждём Бету: никто не остановился, сообщение одно, в лог не пишем; выбрала — оба продолжают без «Старт»
+    [Fact]
+    public void Queue_Group_OneOf_WaitsLongWithoutStopAndGoesOn()
+    {
+        var queue = ChoiceQueue();
+        var alpha = Add("Альфа", 0x100, AtElder, quest: false);
+        var beta = Add("Бета", 0x200, AtElder, quest: false);
+        Choose(queue, "Альфа", 511);
+        Serve(60);
+        // Строку сторожа пати не считаем: он пишет о ней и без заданий
+        int Lines() => _members.Sum(m => m.Log.Count(e => !e.Message.Contains("в группе больше никого нет")));
+        var logged = Lines();
+        for (var i = 0; i < 1500; i++)
+            Round(1);
+
+        Assert.Null(_team.Stopped("1"));
+        Assert.Equal(logged, Lines());
+        Assert.Contains("Бета — «Вариант 511» или «Вариант 512» — выберите в строке очереди", TeamPlanner.ChoiceWait(_team.Of(["Альфа", "Бета"], alpha.World.Time)));
+        Assert.StartsWith("Группа 1: Очередь: жду вашего выбора на странице заданий — ", Assert.Single(_alerts));
+        Assert.Contains("Бета — «Вариант 511» или «Вариант 512»", _alerts[0]);
+
+        Choose(queue, "Бета", 512);
+        Serve(40);
+        Assert.Contains("accept-task 511", alpha.Actions.Calls);
+        Assert.Contains("accept-task 512", beta.Actions.Calls);
     }
 
     // Альфа взял раньше (сам или бот): Бета берёт сразу, а не после его сдачи, потом охотятся вместе

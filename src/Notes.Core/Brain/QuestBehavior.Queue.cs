@@ -73,6 +73,9 @@ public sealed partial class QuestBehavior
     private static readonly TimeSpan QueueIdleGap = TimeSpan.FromSeconds(2);
     // При какой версии очереди началось «делать нечего»: очередь поменялась (другой участник собрал новую) — ждём заново
     private int _queueIdleVersion;
+    // Осталось только то, что ждёт выбора игрока: при какой версии очереди и галке автосбора встали ждать — пока они те же, не
+    // отсчитываем и не собираем заново каждый ход
+    private (int Version, bool Gather)? _choiceWait;
     // Сдаём всё готовое (набралось 5) — до нуля, через пересчёты плана после каждой сдачи
     private bool _flushing;
     // Пока клиент перезаходит или грузит карту, журнал читается пустым (объекта заданий ещё нет) — несколько секунд, а сторож связи
@@ -590,6 +593,10 @@ public sealed partial class QuestBehavior
         var auto = group is null ? c.Settings.Quests.AutoGather : _groups!.AutoGatherOf(group);
         var byPlayer = run.Queue.State.Rows.Count == 0 && run.Queue.EmptiedByPlayer && _queueHadRows;
         var gathered = auto && !byPlayer;
+        // Уже ждём выбора игрока, и ничего не поменялось
+        var choice = ChoiceText(run);
+        if (choice is not null && _choiceWait == (run.Version, gathered))
+            return WaitChoice(c, group, choice);
         // В группе свой сбор — на табло сразу: новую очередь соберёт тот, кто первым дождётся, из сборов всех
         if (_queueIdleSince is null && gathered && group is not null)
             _team!.PublishFill(new MemberFill(c.World.Host.Name, c.World.Host.Level, CollectMine(c, quests)), c.Now);
@@ -637,6 +644,11 @@ public sealed partial class QuestBehavior
             (_queueIdleSince, Status) = (null, "очередь: собрал новую");
             return false;
         }
+        if (choice is not null)
+        {
+            _choiceWait = (run.Version, gathered);
+            return WaitChoice(c, group, choice);
+        }
         var text = byPlayer ? "Очередь убрана — останавливаюсь" : QueueEnd(run.Queue, gathered, auto);
         if (run.Group.Length > 0 && _team is not null)
             return QueueEndGroup(c, run.Group, byPlayer ? "очередь группы убрана — группа встаёт" : text, _queueHadRows && !byPlayer);
@@ -644,6 +656,31 @@ public sealed partial class QuestBehavior
         if (_queueHadRows && !byPlayer)
             c.Alarm("quest-queue-end", text);
         return c.RequestStop(text);
+    }
+
+    // Что в очереди ждёт выбора игрока (в группе — и у остальных): «строка — варианты»; ничего — null
+    private string? ChoiceText(QueueRun run)
+    {
+        var ids = run.Queue.State.Rows.Select(r => r.Id).ToList();
+        var asks = run.Group.Length > 0 && _facts is { } mine
+            ? _mates.Append(mine).Select(m => m.InRows(ids)).SelectMany(m => m.Choices).Select(a => (Row: ids[a.Key], Ask: a.Value))
+            : run.Waits.Where(run.Queue.Notes.ContainsKey).Select(id => (Row: id, Ask: run.Queue.Notes[id]));
+        var text = string.Join("; ", asks.OrderBy(a => ids.IndexOf(a.Row)).ThenBy(a => a.Ask, StringComparer.Ordinal)
+            .Select(a => $"{ShownTitle(a.Row)}: {a.Ask.Substring(Notes.Core.Brain.Team.TeamPlanner.ForkWait.Length).TrimStart(':', ' ')}"));
+        return text.Length > 0 ? text : null;
+    }
+
+    // Делать нечего, пока игрок не выберет на странице: не останавливаемся, стоим вне зон мобов, которые нападают сами; напали на своего —
+    // помогаем. В Telegram и лог — один раз на ожидание (в группе — от одного участника). Выбрал — очередь поменялась, план посчитает шаг
+    private bool WaitChoice(BrainContext c, string? group, string choice)
+    {
+        if (_queueRun!.Queue.TakeChoiceNotice(c.Now))
+            c.Alarm($"quest-choice-{choice}", $"{(group is null ? "" : $"Группа {group}: ")}Очередь: жду вашего выбора на странице заданий — {choice}. Выберете — продолжу сам");
+        Status = $"очередь: жду вашего выбора на странице заданий — {choice}";
+        if (Hitting(c) is { } hit)
+            return Strike(c, hit, FightRank.Together);
+        (_gathering, _mineId, _nothingToDig) = (true, 0, 0);
+        return Retreat(c, c.World.Mobs.Where(DangerZones.Aggressive).ToList(), "моба", (mob, at) => $"рядом {mob.Name} — в {mob.Position.DistanceTo(at):0} м, нападает сам");
     }
 
     // Конец очереди группы: стоп всей группы (табло остановит остальных), в Telegram — одно сообщение на группу и только если в очереди
@@ -728,6 +765,7 @@ public sealed partial class QuestBehavior
         _queueHadRows = false;
         _stuckMarked.Clear();
         _queueIdleSince = null;
+        _choiceWait = null;
         _flushing = false;
     }
 }
