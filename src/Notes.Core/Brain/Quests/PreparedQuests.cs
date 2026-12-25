@@ -22,10 +22,19 @@ public sealed record PreparedQuest(string Key, string Title, IReadOnlyList<Prepa
     /// <summary>Как добыть предметы до взятия (купить и изготовить, <see cref="StoneSupply"/>); null — кладёт игрок.</summary>
     public StoneCraft? Craft { get; init; }
 
-    public IEnumerable<int> Ids => Variants.SelectMany(v => v.Ids);
+    /// <summary>Круг обменов по предметам («Гео») вместо вариантов по уровням (<see cref="Variants"/> тогда пуст); null — обычный.</summary>
+    public ItemChain? Chain { get; init; }
+
+    public IEnumerable<int> Ids => Chain?.Ids ?? Variants.SelectMany(v => v.Ids);
+
+    /// <summary>Задание — этого квеста: вариант или звено круга.</summary>
+    public bool Has(int id) => Chain?.Ids.Contains(id) ?? VariantOf(id) is not null;
+
+    /// <summary>Квест для этого уровня.</summary>
+    public bool Fits(int level) => Chain is { } chain ? level >= chain.MinLevel && level <= chain.MaxLevel : VariantAt(level) is not null;
 
     /// <summary>Общий номер квеста в группе: у участников разных уровней варианты разные, а дело одно.</summary>
-    public int Common => Variants[0].Ids[0];
+    public int Common => Chain?.Open ?? Variants[0].Ids[0];
 
     /// <summary>Предметы всех вариантов, а с добычей — и камни ниже нужных: из них бот делает нужные.</summary>
     public IEnumerable<uint> Stones => Variants.SelectMany(v => v.Items).Concat(Craft?.Chains.SelectMany(c => c.Tids) ?? []);
@@ -39,7 +48,7 @@ public sealed record PreparedQuest(string Key, string Title, IReadOnlyList<Prepa
     public PreparedVariant? VariantOf(int id) => Variants.FirstOrDefault(v => v.Ids.Contains(id));
 
     /// <summary>Уровни всех вариантов — подпись у названия.</summary>
-    public QuestLevels Levels => new(Variants.Min(v => v.From), Variants.Max(v => v.To));
+    public QuestLevels Levels => Chain is { } chain ? new(chain.MinLevel, chain.MaxLevel) : new(Variants.Min(v => v.From), Variants.Max(v => v.To));
 }
 
 /// <summary>Предмет подготовленного квеста в сумке: сколько есть и сколько нужно до взятия.</summary>
@@ -80,6 +89,14 @@ public sealed class PreparedQuests
                     : throw new FormatException($"{server.Name}: нет сервера {server.Value} выше по файлу");
                 continue;
             }
+            // То же, но круг доступен до другого уровня
+            if (server.Value is JObject like)
+            {
+                var name = (string?)like["like"] ?? "";
+                var from = servers.TryGetValue(name, out var others) ? others : throw new FormatException($"{server.Name}: нет сервера {name} выше по файлу");
+                servers[server.Name] = from.Select(q => q.Chain is { } chain && (int?)like["maxLevel"]?[q.Key] is { } max ? q with { Chain = chain with { MaxLevel = max } } : q).ToList();
+                continue;
+            }
             var quests = ((JArray)server.Value).Children<JObject>().Select(ParseQuest).ToList();
             if (quests.GroupBy(q => q.Key).FirstOrDefault(g => g.Count() > 1) is { } twice)
                 throw new FormatException($"{server.Name}: ключ {twice.Key} дважды");
@@ -93,6 +110,8 @@ public sealed class PreparedQuests
     private static PreparedQuest ParseQuest(JObject o)
     {
         var key = (string?)o["key"] is { Length: > 0 } k ? k : throw new FormatException("у квеста нет key");
+        if (o["chain"] is JObject chain)
+            return new PreparedQuest(key, (string?)o["title"] ?? key, []) { Chain = ItemChain.Parse(chain, key) };
         var variants = (o["variants"] as JArray)?.Children<JObject>().Select(v => ParseVariant(v, key)).ToList() ?? [];
         if (variants.Count == 0)
             throw new FormatException($"{key}: нет variants");
@@ -115,9 +134,12 @@ public sealed class PreparedQuests
     /// Какие номера делать, по порядку: сначала взятые (<see cref="Taken"/>, любого уровня — повысил уровень, а старый висит), потом — для
     /// уровня <paramref name="level"/>. Даст ли игра второй, пока взят первый, решает её проверка «можно взять». Уровень вне каталога и
     /// ничего не взято — крайний вариант: почему его не взять, скажет игра.
+    /// Круг обменов — все его задания, нынешнее (по сумке заданий <paramref name="bag"/>) — первым.
     /// </summary>
-    public static IReadOnlyList<int> Todo(PreparedQuest quest, IReadOnlyList<QuestInfo>? journal, int level)
+    public static IReadOnlyList<int> Todo(PreparedQuest quest, IReadOnlyList<QuestInfo>? journal, int level, IReadOnlyList<InventoryItem>? bag = null)
     {
+        if (quest.Chain is { } chain)
+            return new[] { chain.At(bag, journal, level)?.Quest ?? chain.Open }.Concat(chain.Ids).Distinct().ToList();
         var taken = Taken(quest, journal);
         if (quest.VariantAt(level)?.IdAt(level) is { } now)
             return taken.Append(now).Distinct().ToList();
@@ -128,18 +150,19 @@ public sealed class PreparedQuests
     /// Звенья строки очереди у подготовленных квестов <paramref name="quests"/> (<see cref="QuestQueue.LinksOf(QuestChains?, int?, ICollection{int}, Func{int, IReadOnlyList{int}?}?)"/>):
     /// какой бы номер ни добавили, строка — весь квест (<see cref="Todo"/>). Задание не из каталога — null.
     /// </summary>
-    public static Func<int, IReadOnlyList<int>?> Links(IReadOnlyList<PreparedQuest> quests, IReadOnlyList<QuestInfo>? journal, int level)
-        => id => quests.FirstOrDefault(q => q.VariantOf(id) is not null) is { } quest ? Todo(quest, journal, level) : null;
+    public static Func<int, IReadOnlyList<int>?> Links(IReadOnlyList<PreparedQuest> quests, IReadOnlyList<QuestInfo>? journal, int level,
+        IReadOnlyList<InventoryItem>? bag = null)
+        => id => quests.FirstOrDefault(q => q.Has(id)) is { } quest ? Todo(quest, journal, level, bag) : null;
 
     /// <summary>То же у группы: звенья всех участников <paramref name="members"/>, сначала первого.</summary>
     public static Func<int, IReadOnlyList<int>?> Links(IReadOnlyList<PreparedQuest> quests, IReadOnlyList<(IReadOnlyList<QuestInfo>? Journal, int Level)> members)
-        => id => quests.FirstOrDefault(q => q.VariantOf(id) is not null) is { } quest ? members.SelectMany(m => Todo(quest, m.Journal, m.Level)).Distinct().ToList() : null;
+        => id => quests.FirstOrDefault(q => q.Has(id)) is { } quest ? members.SelectMany(m => Todo(quest, m.Journal, m.Level)).Distinct().ToList() : null;
 
     /// <summary>Квест каталога, к которому относится задание (само или его часть в журнале); не из каталога — null.</summary>
     public static PreparedQuest? Of(IReadOnlyList<PreparedQuest> quests, QuestInfo quest, IReadOnlyList<QuestInfo> journal)
     {
         var top = Top(quest, journal);
-        return quests.FirstOrDefault(q => q.VariantOf(top) is not null);
+        return quests.FirstOrDefault(q => q.Has(top));
     }
 
     /// <summary>Какие варианты взяты сейчас (сами или подзадание в журнале), по порядку уровней.</summary>

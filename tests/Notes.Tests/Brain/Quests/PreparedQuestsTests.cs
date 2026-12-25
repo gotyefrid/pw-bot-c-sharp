@@ -128,7 +128,7 @@ public class PreparedQuestsTests
     [InlineData("comeback136")]
     [InlineData("pwclassic136")]
     public void SameQuests_OtherServer(string server)
-        => Assert.Same(PreparedQuests.Embedded.For("comeback146"), PreparedQuests.Embedded.For(server));
+        => Assert.Same(Jade, PreparedQuests.Embedded.For(server).Single(q => q.Key == "jade"));
 
     [Fact]
     public void SameQuests_UnknownServer_Throws()
@@ -137,7 +137,7 @@ public class PreparedQuestsTests
     [Fact]
     public void Stones_AllLevels()
     {
-        var kept = PreparedQuests.Embedded.For("comeback146").Single().Stones.ToHashSet();
+        var kept = PreparedQuests.Embedded.For("comeback146").Single(q => q.Key == "jade").Stones.ToHashSet();
         Assert.Equal(20, kept.Count);
         Assert.Contains(5292u, kept);
         Assert.Contains(5323u, kept);

@@ -91,7 +91,7 @@ public class PreparedTreeTests
 
     [Fact]
     public void Tree_CoversWholeCatalog()
-        => Assert.Equal(PreparedQuests.Embedded.For("comeback146").SelectMany(q => q.Ids).OrderBy(i => i), Parse(Tree).Select(t => t.Top).OrderBy(i => i));
+        => Assert.Equal(PreparedQuests.Embedded.For("comeback146").Single(q => q.Key == "jade").Ids.OrderBy(i => i), Parse(Tree).Select(t => t.Top).OrderBy(i => i));
 
     [Fact]
     public void EveryPartOfEveryVariant_KnowsItsParent()

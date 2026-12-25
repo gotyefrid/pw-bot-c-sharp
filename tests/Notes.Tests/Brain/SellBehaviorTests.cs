@@ -252,7 +252,7 @@ public sealed class SellBehaviorTests
     public void PreparedStones_KeptWhileQuestWanted(string why, bool sold)
     {
         _mode = BotMode.FarmMobs;
-        var jade = PreparedQuests.Embedded.For("comeback146").Single();
+        var jade = PreparedQuests.Embedded.For("comeback146").Single(q => q.Key == "jade");
         var (own, group) = (new QuestQueue(), new QuestQueue());
         if (why is "own" or "group")
             (why == "own" ? own : group).Add(jade.Ids.Last(), false, r => [r.Id], i => $"{i}");
