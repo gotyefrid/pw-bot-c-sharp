@@ -263,9 +263,16 @@ public sealed class GroupBook
             var rows = MergeQueue(group.Queue, was, now);
             if (!rows.SequenceEqual(group.Queue))
             {
+                var before = group.Queue;
                 group.Queue = rows;
                 if (!Save(groups))
+                {
+                    // Группа может быть своя, а не из файла: останься в ней незаписанное — потом сошло бы за правку другого окна
+                    group.Queue = before;
                     return null;
+                }
+                // Незаписанная правка группы ушла в файл вместе с очередью
+                _unsaved = false;
             }
             if (_groups.FirstOrDefault(g => g.Id == id && g.Uid == uid) is { } mine)
                 mine.Queue = [.. rows];

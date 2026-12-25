@@ -252,8 +252,7 @@ public class GroupQueueSaveTests : IDisposable
         var (book, queues) = Saved();
         var failed = 0;
         book.SaveFailed += _ => failed++;
-        var path = new GroupFile(_folder).Path;
-        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        using (Busy())
         {
             Add(queues.OfGroup("1"), 11);
             queues.OfGroup("1").Remove(10, Links, Title);
@@ -267,6 +266,45 @@ public class GroupQueueSaveTests : IDisposable
         Assert.Equal([20, 11, 12], InFile());
         Assert.Equal(15, Launch().Book.ById(1)!.WaitMinutes);
     }
+
+    // Настройка группы не записалась, а очередь потом — да: дальше снова пишем поверх файла, строки другого окна целы
+    [Fact]
+    public void After_failed_group_edit_saved_queue_does_not_overwrite_other_window()
+    {
+        var (book, queues) = Saved();
+        var other = Launch().Queues.OfGroup("1");
+        using (Busy())
+            book.SetWait(1, 15);
+        Add(queues.OfGroup("1"), 11);
+        Assert.Equal(15, Launch().Book.ById(1)!.WaitMinutes);
+
+        Add(other, 12);
+        Add(queues.OfGroup("1"), 13);
+
+        Assert.Equal([20, 10, 11, 12, 13], InFile());
+    }
+
+    // Строку добавили, пока файл был занят, и убрали — со следующей правкой она не возвращается
+    [Fact]
+    public void Row_added_while_file_was_busy_and_removed_does_not_return()
+    {
+        var (book, queues) = Saved();
+        var queue = queues.OfGroup("1");
+        using (Busy())
+        {
+            book.SetWait(1, 15);
+            Add(queue, 11);
+        }
+        queue.Remove(11, Links, Title);
+
+        Add(queue, 12);
+
+        Assert.Equal([20, 10, 12], queue.State.Rows.Select(r => r.Id));
+        Assert.Equal([20, 10, 12], InFile());
+    }
+
+    // Файл групп занят другой программой: прочитать можно, записать — нет
+    private FileStream Busy() => new(new GroupFile(_folder).Path, FileMode.Open, FileAccess.Read, FileShare.Read);
 
     [Fact]
     public void Many_edits_together_are_saved_once()
