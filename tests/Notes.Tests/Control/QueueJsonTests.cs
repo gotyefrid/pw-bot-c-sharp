@@ -645,7 +645,8 @@ public class QueueJsonTests
         var row = QueueJson.Build(Facts() with { Chains = chains }, [201])["rows"]![0]!;
 
         Assert.Equal(["(30+)", "(10+)"], row["links"]!.Select(l => (string?)l["lv"]));
-        Assert.Equal([204, 203], row["choices"]!.Select(c => (int)c["id"]!));
+        Assert.Equal([204, 203], Assert.Single(row["picks"]!)["options"]!.Select(c => (int)c["id"]!));
+        Assert.Null(row["choices"]);
     }
 
     // Вне очереди — от низких к высоким; готовые к сдаче — по-прежнему первыми

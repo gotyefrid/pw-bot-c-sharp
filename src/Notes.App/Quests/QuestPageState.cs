@@ -318,7 +318,7 @@ internal static class QuestPageState
             Card, id => Card(id) is { } c ? conn.Where(c).Elsewhere : null, ui.Rules.Skips, ui.Running, DateTime.UtcNow,
             current is null ? null : current.Quest.ParentId != 0 ? current.Quest.ParentId : current.Quest.Id,
             id => journal.FirstOrDefault(q => q.Id == id) is { } q ? GoalProgress(QueueJson.CurrentPart(journal, id) ?? q, world, lookup) : null)
-            { Current = id => QueueJson.CurrentPart(journal, id), Inside = id => Card(id) is { } c ? conn.Where(c).Inside : null,
+            { Nick = world.Host.Name, Current = id => QueueJson.CurrentPart(journal, id), Inside = id => Card(id) is { } c ? conn.Where(c).Inside : null,
                 Prepared = PreparedQuests.Links(conn.Prepared, journal, world.Host.Level), Stones = Stones(conn, world),
                 ChainsReading = conn.ChainsKnown && chains is null };
         var view = QueueJson.Build(facts, open);
@@ -376,6 +376,10 @@ internal static class QuestPageState
             if (data["rows"]?[(string?)row["id"] ?? ""] is not JArray cells)
                 continue;
             row["cells"] = cells;
+            // Выбор — у каждого участника свой, а не только у того, чья страница
+            row.Remove("picks");
+            if (data["picks"]?[(string?)row["id"] ?? ""] is JArray { Count: > 0 } picks)
+                row["picks"] = picks;
             // Делает сейчас или есть заметка бота — состояние строки уже общее
             if ((string?)row["state"] != "act" && !(ui.Running && queue.Notes.ContainsKey((int)row["id"]!)))
                 QueueJson.GroupState(row, cells, data["crew"]!.Select(c => (string)c["nick"]!).ToList(), lead);
@@ -409,6 +413,7 @@ internal static class QuestPageState
             id => Card(id) is { } card ? c.Where(card).Elsewhere : null, m.Rules.Skips, false, now, null,
             id => journal.FirstOrDefault(q => q.Id == id) is { } q ? GoalProgress(QueueJson.CurrentPart(journal, id) ?? q, w, lookup) : null)
         {
+            Nick = w.Host.Name,
             Current = id => QueueJson.CurrentPart(journal, id),
             Inside = id => Card(id) is { } card ? c.Where(card).Inside : null,
             Failed = (w.QuestsDone ?? []).Where(d => d.Failed).Select(d => d.Id).ToHashSet(),
@@ -460,8 +465,12 @@ internal static class QuestPageState
 
         var rows = new JObject();
         var titles = new JObject();
+        var picks = new JObject();
         foreach (var row in queue.State.Rows)
         {
+            // Кто только помогает (не его класс, игра задание не даст) — тому выбирать нечего
+            picks[row.Id.ToString()] = new JArray(states.Where(s => s.Facts is { } f && QueueJson.Status(f, row, s.Checks).Kind is not ("help" or "done"))
+                .SelectMany(s => QueueJson.PicksOf(s.Facts!, row)));
             var group = states.Select(s => s.Facts is { } f && QueueJson.LinkIndex(f, row) is { } at ? (at.Index, Link: QueueJson.CurrentLink(f, row)) : (int.MaxValue, Link: 0))
                 .OrderBy(x => x.Item1).First().Link;
             var title = QueueJson.GroupTitle(states.Select(s => s.Facts).ToList(), row);
@@ -487,6 +496,7 @@ internal static class QuestPageState
             })),
             ["rows"] = rows,
             ["titles"] = titles,
+            ["picks"] = picks,
             ["outside"] = others,
         };
     }

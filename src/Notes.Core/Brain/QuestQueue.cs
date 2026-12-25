@@ -24,6 +24,9 @@ public sealed record QuestQueueState(IReadOnlyList<QuestQueueRow> Rows, int Vers
     /// закрыл сам, не считает: по нему группа бросает начатый шаг и выбирает заново.
     /// </summary>
     public int Edits { get; init; }
+
+    /// <summary>Что игрок выбрал в строках — ветки развилок и варианты «одно из», у каждого персонажа свои (<see cref="QuestChoices"/>).</summary>
+    public IReadOnlyList<QuestPick> Picks { get; init; } = [];
 }
 
 /// <summary>«Повторить» или «сделать первым»: номер команды (растёт) и с каких звеньев снять отсрочки.</summary>
@@ -39,19 +42,24 @@ public sealed record QuestStuck(string Why, DateTime? Until, int Tries)
     public bool UntilStart { get; init; }
 }
 
+/// <summary>Сохранить строки и выбор очереди; возвращает, какими они стали.</summary>
+public delegate (IReadOnlyList<QuestQueueRow> Rows, IReadOnlyList<QuestPick> Picks) QuestQueueSave(QuestQueue queue, IReadOnlyList<QuestQueueRow> rows,
+    IReadOnlyList<QuestPick> picks);
+
 /// <summary>
 /// Очередь заданий персонажа, которую собирает игрок: бот делает только то, что в ней, сверху вниз (попутное — по дороге). Строки
 /// меняются целиком (<see cref="State"/>), звенья цепочек не хранятся — их каждый раз считает <see cref="QuestChains.Path"/> по сданным,
 /// поэтому состав строки сам меняется по мере сдачи. Рядом — что застряло (по номеру звена), заметки бота по строкам («ждёт выбора
 /// игрока», «ждёт уровня») и счётчик сделанного: их видят страница и агент. Живёт, пока открыто окно (<see cref="QuestQueues.Shared"/>):
-/// переживает «Стоп → Старт». Перезапуск окна переживают только строки и только у очереди группы (<see cref="QuestQueues.Keep"/>).
+/// переживает «Стоп → Старт». Перезапуск окна переживают только строки и выбор игрока и только у очереди группы (<see cref="QuestQueues.Keep"/>).
 /// </summary>
 /// <param name="rows">Строки, сохранённые в прошлый раз.</param>
 /// <param name="save">
-/// Строки меняются (зовётся под замком очереди, поэтому по порядку правок) — сохранить и вернуть, какими они стали: вместе с правками
-/// другого окна.
+/// Строки или выбор меняются (зовётся под замком очереди, поэтому по порядку правок) — сохранить и вернуть, какими они стали: вместе с
+/// правками другого окна.
 /// </param>
-public sealed class QuestQueue(IReadOnlyList<QuestQueueRow>? rows = null, Func<QuestQueue, IReadOnlyList<QuestQueueRow>, IReadOnlyList<QuestQueueRow>>? save = null)
+/// <param name="picks">Выбор игрока, сохранённый в прошлый раз.</param>
+public sealed class QuestQueue(IReadOnlyList<QuestQueueRow>? rows = null, QuestQueueSave? save = null, IReadOnlyList<QuestPick>? picks = null)
 {
     /// <summary>Застряло столько раз — дальше только по «Повторить».</summary>
     public const int StuckTries = 3;
@@ -60,7 +68,7 @@ public sealed class QuestQueue(IReadOnlyList<QuestQueueRow>? rows = null, Func<Q
     public static readonly TimeSpan StuckRetry = TimeSpan.FromMinutes(5);
 
     private readonly object _gate = new();
-    private QuestQueueState _state = QuestQueueState.Empty with { Rows = rows ?? [] };
+    private QuestQueueState _state = QuestQueueState.Empty with { Rows = rows ?? [], Picks = picks ?? [] };
     private readonly ConcurrentDictionary<int, QuestStuck> _stuck = new();
     private readonly ConcurrentDictionary<int, byte> _doneOnce = new();
     private readonly ConcurrentDictionary<(string Nick, int Id), bool> _asked = new();
@@ -187,7 +195,8 @@ public sealed class QuestQueue(IReadOnlyList<QuestQueueRow>? rows = null, Func<Q
                 if (!have.Contains(link))
                     ForgetAsked(link, done: true);
             }
-            Set(rows.Except(eaten).Append(row).ToList());
+            // Задание поставили заново — и выбираем в нём заново
+            Set(rows.Except(eaten).Append(row).ToList(), picks: State.Picks.Where(p => have.Contains(p.Quest) || !mine.Contains(p.Quest)).ToList());
             _emptiedByPlayer = false;
             var what = row.Chain ? $"цепочка {title(id)} ({mine.Count} {Plural(mine.Count)})" : title(id);
             return $"В очередь: {what}" + (eaten.Count > 0 ? $"; вошли в неё и убраны строки: {string.Join(", ", eaten.Select(r => title(r.Id)))}" : "");
@@ -271,6 +280,23 @@ public sealed class QuestQueue(IReadOnlyList<QuestQueueRow>? rows = null, Func<Q
         }
     }
 
+    /// <summary>
+    /// Выбор игрока в строке (<see cref="QuestChoices.Of"/>): вместо прежнего на том же звене. Отказ NPC и отсрочки были про прошлый вариант
+    /// — снимаются.
+    /// </summary>
+    public string Choose(QuestPick pick, Func<int, string> title)
+    {
+        lock (_gate)
+        {
+            if (!State.Picks.Contains(pick))
+            {
+                Release([pick.Quest]);
+                Set(State.Rows, picks: State.Picks.Where(p => (p.Nick, p.Quest) != (pick.Nick, pick.Quest)).Append(pick).ToList());
+            }
+            return $"{pick.Nick}: выбрано {title(pick.Id)}";
+        }
+    }
+
     /// <summary>Очистить очередь (сделанное и застрявшее — тоже).</summary>
     public string Clear()
     {
@@ -323,11 +349,13 @@ public sealed class QuestQueue(IReadOnlyList<QuestQueueRow>? rows = null, Func<Q
         Volatile.Write(ref _retried, new QuestRetry(Retried.Serial + 1, ids.ToList()));
     }
 
-    private void Set(IReadOnlyList<QuestQueueRow> rows, bool edit = true)
+    private void Set(IReadOnlyList<QuestQueueRow> rows, bool edit = true, IReadOnlyList<QuestPick>? picks = null)
     {
+        // Строк нет — и выбирать не в чем
+        picks = rows.Count == 0 ? [] : picks ?? State.Picks;
         if (save is not null && !_together)
-            rows = save(this, rows);
-        Volatile.Write(ref _state, new QuestQueueState(rows, State.Version + 1) { Edits = State.Edits + (edit ? 1 : 0) });
+            (rows, picks) = save(this, rows, picks);
+        Volatile.Write(ref _state, new QuestQueueState(rows, State.Version + 1) { Edits = State.Edits + (edit ? 1 : 0), Picks = picks });
     }
 
     private bool _together;
@@ -458,15 +486,15 @@ public sealed class QuestQueues
         QuestQueue Kept(string key, GroupInfo group)
         {
             // Что из этой очереди уже в файле: не записалось — разница уйдёт со следующей правкой
-            IReadOnlyList<QuestQueueRow> saved = group.Queue;
-            return new QuestQueue(saved, (queue, rows) =>
+            (IReadOnlyList<QuestQueueRow> Rows, IReadOnlyList<QuestPick> Picks) saved = (group.Queue, group.Picks);
+            return new QuestQueue(saved.Rows, (queue, rows, picks) =>
             {
                 // Очередь распущенной группы (бот ещё держит её до следующего хода) никуда не пишет
-                if (rows.SequenceEqual(saved) || !_queues.TryGetValue(key, out var now) || !ReferenceEquals(now, queue)
-                    || book.SaveQueue(group.Id, group.Uid, saved, rows) is not { } written)
-                    return rows;
+                if (rows.SequenceEqual(saved.Rows) && picks.SequenceEqual(saved.Picks) || !_queues.TryGetValue(key, out var now) || !ReferenceEquals(now, queue)
+                    || book.SaveQueue(group.Id, group.Uid, saved, (rows, picks)) is not { } written)
+                    return (rows, picks);
                 return saved = written;
-            });
+            }, saved.Picks);
         }
     }
 }

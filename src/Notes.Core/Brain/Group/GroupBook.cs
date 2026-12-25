@@ -247,12 +247,13 @@ public sealed class GroupBook
     }
 
     /// <summary>
-    /// Сохранить строки очереди группы (зовёт сама очередь при каждой правке, в том числе из потока бота): в файл вносится только
-    /// разница <paramref name="was"/> → <paramref name="now"/> (<see cref="MergeQueue"/>). <see cref="Changed"/> не зовётся: состав и
+    /// Сохранить строки и выбор игрока очереди группы (зовёт сама очередь при каждой правке, в том числе из потока бота): в файл вносится
+    /// только разница <paramref name="was"/> → <paramref name="now"/> (<see cref="MergeQueue"/>, <see cref="MergePicks"/>). <see cref="Changed"/> не зовётся: состав и
     /// настройки группы те же.
     /// </summary>
-    /// <returns>Строки, которые теперь в файле; null — не сохранено: группы больше нет (распустило другое окно) или файл не пишется.</returns>
-    public IReadOnlyList<QuestQueueRow>? SaveQueue(int id, string? uid, IReadOnlyList<QuestQueueRow> was, IReadOnlyList<QuestQueueRow> now)
+    /// <returns>Строки и выбор, которые теперь в файле; null — не сохранено: группы больше нет (распустило другое окно) или файл не пишется.</returns>
+    public (IReadOnlyList<QuestQueueRow> Rows, IReadOnlyList<QuestPick> Picks)? SaveQueue(int id, string? uid,
+        (IReadOnlyList<QuestQueueRow> Rows, IReadOnlyList<QuestPick> Picks) was, (IReadOnlyList<QuestQueueRow> Rows, IReadOnlyList<QuestPick> Picks) now)
     {
         lock (_lock)
         {
@@ -260,23 +261,24 @@ public sealed class GroupBook
             var groups = Fresh();
             if (groups.FirstOrDefault(g => g.Id == id && g.Uid == uid) is not { } group)
                 return null;
-            var rows = MergeQueue(group.Queue, was, now);
-            if (!rows.SequenceEqual(group.Queue))
+            var rows = MergeQueue(group.Queue, was.Rows, now.Rows);
+            var picks = MergePicks(group.Picks, was.Picks, now.Picks);
+            if (!rows.SequenceEqual(group.Queue) || !picks.SequenceEqual(group.Picks))
             {
-                var before = group.Queue;
-                group.Queue = rows;
+                var before = (group.Queue, group.Picks);
+                (group.Queue, group.Picks) = (rows, picks);
                 if (!Save(groups))
                 {
                     // Группа может быть своя, а не из файла: останься в ней незаписанное — потом сошло бы за правку другого окна
-                    group.Queue = before;
+                    (group.Queue, group.Picks) = before;
                     return null;
                 }
                 // Незаписанная правка группы ушла в файл вместе с очередью
                 _unsaved = false;
             }
             if (_groups.FirstOrDefault(g => g.Id == id && g.Uid == uid) is { } mine)
-                mine.Queue = [.. rows];
-            return rows;
+                (mine.Queue, mine.Picks) = ([.. rows], [.. picks]);
+            return (rows, picks);
         }
     }
 
@@ -291,6 +293,11 @@ public sealed class GroupBook
         var theirs = disk.Where(r => now.Contains(r) || !was.Contains(r));
         return (moved ? ours.Concat(theirs) : theirs.Concat(ours)).GroupBy(r => r.Id).Select(same => same.First()).ToList();
     }
+
+    /// <summary>То же для выбора игрока: убранное кем угодно не возвращается, на одном звене у персонажа — последний выбор, наш важнее.</summary>
+    public static List<QuestPick> MergePicks(IReadOnlyList<QuestPick> disk, IReadOnlyList<QuestPick> was, IReadOnlyList<QuestPick> now)
+        => disk.Where(p => now.Contains(p) || !was.Contains(p)).Concat(now.Where(p => !was.Contains(p)))
+            .GroupBy(p => (p.Nick, p.Quest)).Select(same => same.Last()).ToList();
 
     /// <summary>Включить или выключить «возвращать лидерство само» у группы.</summary>
     public GroupChange SetKeepLeader(int id, bool on)

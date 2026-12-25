@@ -1096,13 +1096,14 @@ public class QuestBehaviorTests
     [Fact]
     public void InstantQuest_CountedDoneWhenGameStopsGivingIt()
     {
+        _cards[5937] = new QuestCard(Feeding());
         _world.QuestCandidates = [Feeding()];
         AddNpc(0x80104103, Trainer, "Дрессировщик Лисюэ", 3);
 
         Tick();
         Tick(1.1);
-        // Награда пришла, в журнал не попало; игра больше не даёт
-        _actions.QuestCheckAnswers[5937] = 10;
+        // Награда пришла, в журнал не попало; игра больше не даёт — «уже сдано»
+        _actions.QuestCheckAnswers[5937] = 6;
         Tick(1.1);
         Tick();
 
@@ -1138,7 +1139,7 @@ public class QuestBehaviorTests
     [Fact]
     public void ChooseOneQuest_TakesOptionWhenTheGameAllowsParent()
     {
-        Mastery(Wolf(), new QuestInfo(5914, "Узорчатый скорпион", 5910, QuestGoals.Kill, Trainer, [], []));
+        Mastery(Wolf());
 
         Tick();
         Tick(1.1);
@@ -1175,17 +1176,17 @@ public class QuestBehaviorTests
         Assert.Equal(["npc-hello", "accept-task 5913", "npc-back"], _actions.Calls);
     }
 
-    // Обмен, ставка, награда на выбор: наугад не берём, причина — для страницы
+    // Вариантов несколько: выбирает игрок (в очереди — кнопкой на странице), наугад не берём
     [Fact]
-    public void ChooseOneQuest_ExchangeIsLeftToPlayer()
+    public void ChooseOneQuest_SeveralOptionsAreLeftToPlayer()
     {
-        Mastery(new QuestInfo(5914, "Первая вещь", 5910, QuestGoals.Instant, 0, [], []), new QuestInfo(5915, "Вторая вещь", 5910, QuestGoals.Collect, Trainer, [], []));
+        Mastery(Wolf(), new QuestInfo(5914, "Узорчатый скорпион", 5910, QuestGoals.Kill, Trainer, [], []));
 
         Tick();
         Tick(1.1);
 
         Assert.Empty(_actions.Calls);
-        Assert.Contains(Report.NotTaken, h => h.Id == 5910 && h.Why == QuestRules.PlayerChooses);
+        Assert.Contains(Report.NotTaken, h => h.Id == 5910 && h.Why == Notes.Core.Brain.Team.TeamPlanner.ForkWait);
     }
 
     [Fact]

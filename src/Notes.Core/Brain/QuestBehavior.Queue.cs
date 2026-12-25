@@ -27,8 +27,10 @@ public sealed partial class QuestBehavior
         public IReadOnlyCollection<int> Held { get; init; } = [];
         // Группа: место строки, которую держу, → моё первое несделанное звено (номер в цепочке и задание) — по нему дотягивают отставшего
         public IReadOnlyDictionary<int, (int Link, int Quest)> Links { get; init; } = new Dictionary<int, (int Link, int Quest)>();
-        // Группа: место строки, где мой путь кончился развилкой без выбора, → «ждёт выбора игрока: Ник — X или Y»
+        // Группа: место строки, где я не выбрал ветку развилки или вариант «одно из», → «ждёт выбора игрока: Ник — X или Y»
         public IReadOnlyDictionary<int, string> Choices { get; init; } = new Dictionary<int, string>();
+        // Строки, которые ждут выбора игрока: дождались (взял вариант у NPC сам) — порядок дел заново, а не после начатого шага
+        public IReadOnlyList<int> Waits { get; init; } = [];
     }
 
     // Чья очередь действовала на прошлом ходу: сменилась (вступил в группу, вышел) — её учёт с нуля
@@ -88,6 +90,8 @@ public sealed partial class QuestBehavior
     private bool _queueHadRows;
     // Сделанный выбор этого хода (сданные и взятые) — для цепочек автосбора
     private HashSet<int> _chosen = [];
+    // Что игрок выбрал на странице и ещё не взято (развилки и «одно из»)
+    private IReadOnlyList<QuestPick> _picked = [];
     // Где задание целиком (из мира): другая локация или место неизвестно — для автосбора и обрыва цепочки. Раз на номер
     private readonly Dictionary<int, QuestWhere?> _whereOf = [];
 
@@ -142,7 +146,7 @@ public sealed partial class QuestBehavior
         WatchJournal(queue, quests, was ?? [], c, listed is null, group.Length > 0);
         done.UnionWith(group.Length > 0 ? _doneOnceMine : queue.DoneOnceIds);
         done.UnionWith(queue.AskedDone(w.Host.Name));
-        // Сделанный выбор (развилка, «одно из») — сданные вместе с взятыми
+        // Сделанный выбор (развилка, «одно из») — сданные вместе с взятыми и то, что игрок выбрал на странице
         var taken = quests.Select(q => q.Id).ToHashSet();
         foreach (var back in _handed.Keys.Where(taken.Contains).ToList())
             _handed.Remove(back);
@@ -151,7 +155,10 @@ public sealed partial class QuestBehavior
         _doneKey = $"{listed?.Count}/{unsure.Count}";
         done.UnionWith(_handed.Keys);
         var links = new HashSet<int>();
-        var chosen = _chosen = new HashSet<int>(done.Concat(taken));
+        var state = queue.State;
+        var have = new HashSet<int>(done.Concat(taken));
+        _picked = QuestChoices.Made(state.Picks, w.Host.Name, have);
+        var chosen = _chosen = QuestChoices.Chosen(state.Picks, w.Host.Name, have);
 
         var rank = new Dictionary<int, int>();
         var linkAt = new Dictionary<int, int>();
@@ -166,7 +173,6 @@ public sealed partial class QuestBehavior
                 .Select(d => d.Id).ToHashSet() ?? []
             : [];
         var notes = new Dictionary<int, string>();
-        var state = queue.State;
         _queueHadRows |= state.Rows.Count > 0;
         var prepared = PreparedLinks(c);
         for (var i = 0; i < state.Rows.Count; i++)
@@ -219,6 +225,9 @@ public sealed partial class QuestBehavior
                 held.Add(row.Id);
                 at[i] = jade is null ? (order.IndexOf(pending[0]), pending[0]) : (0, jade.Common);
             }
+            // «Одно из» без выбора: строка ждёт игрока, а не застряла. Игра задание и так не даёт (мал уровень, никогда) — её причина важнее
+            if (variants is null && pending.Count > 0 && !taken.Contains(pending[0]) && !_refusedCodes.ContainsKey(pending[0]) && OptionWait(c, pending[0]) is { } ask)
+                notes[row.Id] = group.Length > 0 ? choices[i] = $"{Notes.Core.Brain.Team.TeamPlanner.ForkWait}: {w.Host.Name} — {ask}" : $"{Notes.Core.Brain.Team.TeamPlanner.ForkWait}: {ask}";
             // В группе — когда строку не держит никто: до того я помогаю
             if (!unread && jade is not null && pending.Count > 0 && !Mates(c, group, row.Id))
             {
@@ -264,7 +273,8 @@ public sealed partial class QuestBehavior
             _handed.Remove(gone);
         // Строк нет (пройдена, очищена, пуста при «Старт») — очередь всё равно действует: бот сдаёт готовое и встаёт (QueueIdle), а не
         // берёт задания сам
-        _queueRun = new QueueRun(queue, rank, rows) { LinkAt = linkAt, Group = group, Version = state.Version, Edits = state.Edits, RowIds = state.Rows.Select(r => r.Id).ToList(), Held = held, Links = at, Choices = choices };
+        _queueRun = new QueueRun(queue, rank, rows) { LinkAt = linkAt, Group = group, Version = state.Version, Edits = state.Edits, RowIds = state.Rows.Select(r => r.Id).ToList(), Held = held, Links = at, Choices = choices,
+            Waits = notes.Where(n => n.Value.StartsWith(Notes.Core.Brain.Team.TeamPlanner.ForkWait)).Select(n => n.Key).ToList() };
         // Провалено — только если задания сейчас нет в журнале: отметка «провалено» остаётся в списке сданных и после того, как его взяли снова
         // Игра даёт взять снова — не застряло: возьмёт заново (в группе остальные помогут и подождут); в группе не даёт — он помогает
         foreach (var failed in w.QuestsDone?.Where(d => group.Length == 0 && d.Failed && rank.ContainsKey(d.Id) && !taken.Contains(d.Id) && !queue.IsStuck(d.Id, c.Now)
@@ -346,8 +356,9 @@ public sealed partial class QuestBehavior
         }
     }
 
-    // Повторяемое, которое выполняется при взятии: игра даёт его снова, и по её ответу не понять, взял ли, — просим один раз
-    private bool AskOnce(int id) => Card(id) is { DoneByTaking: true, CanRedo: true };
+    // Повторяемое, которое выполняется при взятии: игра даёт его снова, и по её ответу не понять, взял ли, — просим один раз (у варианта
+    // «одно из» повторяется его родитель)
+    private bool AskOnce(int id) => Card(id) is { OnTake: true } && Card(DeferKey(id, accept: true)) is { CanRedo: true };
 
     // Игра не пишет задание в сданные (дневные, повторяемые) или списка сданных нет — «сделано» по журналу
     private bool ByJournal(int id, bool noList)

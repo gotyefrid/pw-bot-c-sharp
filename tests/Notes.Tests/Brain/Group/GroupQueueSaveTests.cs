@@ -306,11 +306,59 @@ public class GroupQueueSaveTests : IDisposable
     // Файл групп занят другой программой: прочитать можно, записать — нет
     private FileStream Busy() => new(new GroupFile(_folder).Path, FileMode.Open, FileAccess.Read, FileShare.Read);
 
+    private static QuestPick Pick(string nick, int id) => new(nick, 20, id) { Part = true, Options = [21, 22] };
+
+    // Выбор игрока переживает перезапуск вместе со строками, у каждого участника — свой; строки не стало — и выбора нет
+    [Fact]
+    public void Picks_survive_restart_with_rows()
+    {
+        var queue = Saved().Queues.OfGroup("1");
+        queue.Choose(Pick("Альфа", 21), Title);
+        queue.Choose(Pick("Бета", 21), Title);
+        queue.Choose(Pick("Бета", 22), Title);
+
+        var after = Launch().Queues.OfGroup("1");
+        Assert.Equal([Pick("Альфа", 21), Pick("Бета", 22)], after.State.Picks);
+        Assert.True(after.State.Picks[1].Part);
+        Assert.Equal([21, 22], after.State.Picks[1].Options);
+
+        after.Clear();
+        Assert.Empty(Launch().Queues.OfGroup("1").State.Picks);
+    }
+
+    // Два окна: каждое пишет только свою разницу; негодная запись в файле — мимо, группа и строки на месте
+    [Fact]
+    public void Picks_of_two_windows_are_merged_and_bad_ones_skipped()
+    {
+        var one = Saved().Queues.OfGroup("1");
+        var two = Launch().Queues.OfGroup("1");
+        one.Choose(Pick("Альфа", 21), Title);
+        two.Choose(Pick("Бета", 22), Title);
+        Assert.Equal([Pick("Альфа", 21), Pick("Бета", 22)], Launch().Queues.OfGroup("1").State.Picks);
+
+        var path = new GroupFile(_folder).Path;
+        File.WriteAllText(path, File.ReadAllText(path).Replace("\"Picks\": [", "\"Picks\": [ 7, {\"Nick\":\"Гамма\",\"Quest\":\"x\"}, "));
+        var read = Launch().Queues.OfGroup("1");
+        Assert.Equal((2, 2), (read.State.Rows.Count, read.State.Picks.Count));
+    }
+
+    // Строку поставили заново — выбирать заново
+    [Fact]
+    public void Adding_the_row_again_forgets_the_pick()
+    {
+        var queue = Saved().Queues.OfGroup("1");
+        queue.Choose(Pick("Альфа", 21), Title);
+        queue.Remove(20, Links, Title);
+        Add(queue, 20);
+
+        Assert.Empty(queue.State.Picks);
+    }
+
     [Fact]
     public void Many_edits_together_are_saved_once()
     {
         var rows = new List<int>();
-        var queue = new QuestQueue(null, (_, now) => { rows.Add(now.Count); return now; });
+        var queue = new QuestQueue(null, (_, now, picks) => { rows.Add(now.Count); return (now, picks); });
 
         queue.Together(() => { Add(queue, 1); Add(queue, 2); });
         queue.Together(() => { });

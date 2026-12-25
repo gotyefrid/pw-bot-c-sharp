@@ -319,7 +319,9 @@ public static class TeamPlanner
             if (queue[i] is { Candidate: { Row: TeamRow.Flush } flush } q && q.Place != next)
                 queue[i] = q with { Candidate = flush with { Why = $"{flush.Why}, потом строка {next + 1}" } };
 
-        return new TeamChoice(queue.OrderBy(q => q.Candidate.Row).ThenBy(q => q.Rank).ThenBy(q => q.Link).ThenBy(q => q.Owner).ThenBy(q => q.Index)
+        // На одном звене два дела бывают только у «одно из» (кто-то взял вариант, кто-то ещё нет): сначала взять всем, потом делать вместе
+        return new TeamChoice(queue.OrderBy(q => q.Candidate.Row).ThenBy(q => q.Rank).ThenBy(q => q.Link)
+            .ThenBy(q => q.Candidate is { Row: TeamRow.Queued, Step.Kind: QuestStepKind.Take } ? 0 : 1).ThenBy(q => q.Owner).ThenBy(q => q.Index)
             .Select(q => q.Candidate).ToList(), notTaken)
         {
             Waiting = waiting, TooYoung = tooYoung, TooYoungText = tooYoungText, Pending = members.Any(m => m.Waits), Uncommon = uncommon, Blocked = blocked,
@@ -368,7 +370,8 @@ public static class TeamPlanner
             else if (s is null && place is not null && m.Links is { } holds && !holds.ContainsKey(place.Value))
                 continue;
             // Взято, а шага нет (задание засчитается само — не в счёт): не сделал, без него не сдаём
-            else if (s is null && m.Journal.Contains(root) && !m.Waits)
+            // Взял вариант «одно из» — шаг у него есть, но под ключом варианта: взять остальным он не мешает
+            else if (s is null && m.Journal.Contains(root) && !m.Waits && !m.Steps.Any(o => place is not null && o.Queue == place && o.Link == link))
                 unable.Add(($"{m.Nick}: {NoStep}", false));
             else if (s is null && m.Refused.TryGetValue(root, out var code) && Blocks(m, root, code)
                      && !(code == NotYet && place is not null && m.Steps.Any(o => o.Queue == place && o.Link < link)))
@@ -440,7 +443,7 @@ public static class TeamPlanner
             .Select(x => x.s!.Progress is { } left ? $"{x.m.Nick}: {left}" : x.m.Nick));
     }
 
-    /// <summary>Начало заметки строки, которая ждёт выбора ветки развилки игроком.</summary>
+    /// <summary>Начало заметки строки, которая ждёт выбора игрока: ветки развилки или варианта «одно из».</summary>
     public const string ForkWait = "ждёт выбора игрока";
 
     // Взято, а шага в плане нет: не сделал — сдавать без него нельзя

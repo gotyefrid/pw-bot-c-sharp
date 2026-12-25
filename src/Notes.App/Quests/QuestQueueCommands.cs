@@ -48,10 +48,12 @@ internal static class QuestQueueCommands
         // Есть в игре: карточка или полная таблица (задания, которые выдаёт сервер, карточкой по номеру не находятся)
         bool Known(int id) => conn?.QuestCard(id) is not null || chains?.Exists(id) == true;
         var queue = group != 0 ? QuestQueues.Shared.OfGroup(group.ToString()) : QuestQueues.Shared.OfCharacter(tab.Remembered.Server, nick);
-        // Сделанный выбор — сданные вместе с взятыми
-        static (int? Class, ICollection<int> Chosen) Side(WorldState? w)
-            => (w?.Host.Class, (w?.QuestsDone ?? []).Where(d => !d.Failed).Select(d => d.Id).Concat((w?.Quests ?? []).Select(q => q.Id)).ToHashSet());
-        var links = QuestQueue.LinksOf(chains, worlds.Select(Side).ToList(), prepared);
+        // Сделанный выбор — сданные вместе с взятыми и то, что выбрано на странице
+        (int? Class, ICollection<int> Chosen) Side(WorldState? w)
+            => (w?.Host.Class, QuestChoices.Chosen(queue.State.Picks, w?.Host.Name ?? "",
+                (w?.QuestsDone ?? []).Where(d => !d.Failed).Select(d => d.Id).Concat((w?.Quests ?? []).Select(q => q.Id)).ToHashSet()));
+        // Каждый раз заново: выбор в этой же команде меняет цепочку
+        IReadOnlyList<int> links(QuestQueueRow row) => QuestQueue.LinksOf(chains, worlds.Select(Side).ToList(), prepared)(row);
         var scope = group != 0 ? Notes.Core.Brain.Team.TeamScopes.Valid(tab.GroupService.Book.ById(group)?.Scope ?? default) : default;
 
         // «Собрать автоматически»: план по взятым и «Доступным» игры (из потока окна игру не зовём) — в фоне, окно не замирает; строки
@@ -109,7 +111,20 @@ internal static class QuestQueueCommands
             return on ? "По окончании очереди — собирать новую автоматически" : "По окончании очереди — остановиться";
         }
 
-        var reply = QuestQueueCommand.Run(request, queue, links, Title, Known, DateTime.UtcNow, Gather, Auto);
+        // Чей выбор и из чего — по тем же фактам, что кнопки в строке (QueueJson.PicksOf)
+        QuestPick? Pick(string? member, int id)
+        {
+            var name = member ?? nick;
+            if (members.FirstOrDefault(m => string.Equals(m.Nick, name, StringComparison.OrdinalIgnoreCase)) is not { Conn: { } c, World: { } w })
+                throw new ControlException($"{name}: клиент не подключён или журнал заданий ещё не прочитан");
+            var have = QueueFacts.DoneOf(w.QuestsDone, queue, c.ByJournal).Concat(w.Quests!.Select(q => q.Id)).ToHashSet();
+            return queue.State.Rows.Where(r => prepared(r.Id) is null)
+                .SelectMany(r => QuestChoices.Of(w.Host.Name, r, c.Chains(), w.Host.Class, w.Host.Level, have, queue.State.Picks, c.QuestCard))
+                .FirstOrDefault(p => p.Options.Contains(id)) is { } open ? open with { Id = id } : null;
+        }
+
+        var reply = QuestQueueCommand.Run(request, queue, links, Title, Known, DateTime.UtcNow, Gather, Auto,
+            id => conn is null ? id : QuestChoices.Owner(id, conn.QuestCard), Pick);
         if (reply["done"] is { } done)
             tab.WindowLog.Info($"{who}: {done}");
         if (asked && chains is null)

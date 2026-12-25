@@ -586,7 +586,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     {
         var q = c.Settings.Quests;
         return string.Join("|", string.Join(";", q.SkipNames),
-            _queueRun is { } run ? $"q{run.Queue.State.Version}:{string.Join(",", run.Rank.Keys.OrderBy(k => k))}:{_doneKey}" : "");
+            _queueRun is { } run ? $"q{run.Queue.State.Version}:{string.Join(",", run.Rank.Keys.OrderBy(k => k))}:{_doneKey}:{string.Join(",", run.Waits)}" : "");
     }
 
     // Правила изменились (кнопка на странице, правка в окне, очередь): доступные и план — заново (фильтр «не брать» закеширован вместе
@@ -702,19 +702,18 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
 
     private static bool SameMap(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
-    // Взять задание у того, кто даёт; «выполнить одно из подзаданий» — подзадание (выбирать должен игрок — не брать)
+    // Взять задание у того, кто даёт; «выполнить одно из подзаданий» — вариант, выбранный игроком. Выбора нет — в очереди сюда не
+    // доходит (Offers): строка ждёт
     private bool Take(BrainContext c, QuestInfo offer)
     {
-        if (!_options.TryGetValue(offer.Id, out var take))
+        if (Option(c, offer) is not { } take)
         {
-            take = Option(c, offer);
-            if (take is null)
-            {
-                Refuse(c, offer.Id, QuestRules.PlayerChooses);
-                return true;
-            }
-            _options[offer.Id] = take;
+            Refuse(c, offer.Id, Notes.Core.Brain.Team.TeamPlanner.ForkWait);
+            return true;
         }
+        if (take.Id != offer.Id && !(_options.TryGetValue(offer.Id, out var was) && was.Id == take.Id))
+            c.Log.Info($"{QuestPlanner.Title(offer)} выдаётся подзаданием — беру {QuestPlanner.Title(take)}");
+        _options[offer.Id] = take;
         return Visit(c, take.GiverNpc, take.Id, accept: true, $"взять {QuestPlanner.Title(take)}");
     }
 
@@ -1761,7 +1760,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         _refusedCodes = refused.GroupBy(r => r.Quest.Id).ToDictionary(g => g.Key, g => g.First().Code);
         // Подсказка «только с полётом», а лететь нечем — не берём
         var flies = Trip.CanFly(c);
-        return takeable.Where(q => q.GiverNpc != 0 && (flies || !_guide.Hints.Any(h => h.Quest == q.Id && h.FlightOnly))).ToList();
+        return takeable.Where(q => q.GiverNpc != 0 && (_queueRun is null || OptionWait(c, q.Id) is null) && (flies || !_guide.Hints.Any(h => h.Quest == q.Id && h.FlightOnly))).ToList();
     }
 
     // Не дали: больше не просим в этот запуск. Причина — для страницы. Из очереди —
@@ -1826,33 +1825,38 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     private string NoDoor(QuestPlace place)
         => $"место — в «{(place.Map is { } map ? _guide.Points.Maps.Name(map) ?? $"карта {map}" : "?")}», а двери туда отсюда нет (пускает NPC или нужен уровень выше)";
 
-    // «Выполнить одно из подзаданий»: NPC выдаёт подзадание — первое, которое бот вправе выбрать сам; обычное — само. Можно ли взять,
-    // игра решает по родителю (он уже в «Доступных»): на номер подзадания её проверка всегда отвечает отказом
-    private static QuestInfo? Option(BrainContext c, QuestInfo quest)
+    // «Выполнить одно из подзаданий»: NPC выдаёт подзадание — выбранное игроком или единственное подходящее (null — ждём выбора); обычное
+    // — само. Можно ли взять, игра решает по родителю (он уже в «Доступных»): на номер подзадания её проверка всегда отвечает отказом
+    private QuestInfo? Option(BrainContext c, QuestInfo quest)
+        => quest.Options.Count == 0 ? quest
+            : QuestChoices.Option(quest, _picked, Card, c.World.Host.Class, c.World.Host.Level) is { } option
+                ? option with { GiverNpc = option.GiverNpc != 0 ? option.GiverNpc : quest.GiverNpc } : null;
+
+    // Чего бот ждёт от игрока, чтобы взять «одно из» (выбрать вариант; выбранный бот делать не умеет); null — можно брать
+    private string? OptionWait(BrainContext c, int id)
     {
-        if (quest.Options.Count == 0)
-            return quest;
-
-        if (QuestRules.OptionOf(quest) is not { } option)
+        if (Card(id)?.Quest is not { Options.Count: > 0 } quest)
             return null;
-
-        c.Log.Info($"{QuestPlanner.Title(quest)} выдаётся подзаданием — беру {QuestPlanner.Title(option)}");
-        return option with { GiverNpc = option.GiverNpc != 0 ? option.GiverNpc : quest.GiverNpc };
+        if (Option(c, quest) is { } option)
+            return QuestRules.CannotDo(option, c.Settings.Quests) is { } cannot ? $"вариант {QuestPlanner.Title(option)}: {cannot} — возьмите его сами или выберите другой" : null;
+        return QuestChoices.Fit(quest, Card, c.World.Host.Class, c.World.Host.Level) is { Count: > 0 } fit
+            ? string.Join(" или ", fit.Select(QuestPlanner.Title)) : $"у задания {QuestPlanner.Title(quest)} ни один вариант не подходит по уровню или классу";
     }
 
-    // Взятое задание не попало в журнал, а игра больше не даёт его взять — выполнилось сразу при взятии (тип 5). Подзадание — спрашивать
-    // о родителе
-    private static bool DoneOnTake(BrainContext c, int task)
-        => c.Executor.Control.Calls.QuestChecks([task]) is { Ok: true, Values: { Count: 1 } codes } && codes[0] != 0;
+    // Задание, которое выполняется при взятии, в журнал не попало, а игра отвечает «уже сдано» (дневное — «сегодня уже нельзя») —
+    // выполнилось. Другой отказ (журнал полон, нет предметов) — значит, не взялось. Подзадание — спрашивать о родителе (key)
+    private bool DoneOnTake(BrainContext c, int task, int key)
+        => Card(task)?.OnTake == true && c.Executor.Control.Calls.QuestChecks([key]) is { Ok: true, Values: { Count: 1 } codes }
+           && (codes[0] == 6 || codes[0] == 21 && Card(key)?.Frequency is > 0);
 
     // Выполнилось при взятии: сняли плату или пришла награда
     private bool Paid(BrainContext c, int task)
-        => Card(task) is { DoneByTaking: true } card
+        => Card(task) is { OnTake: true } card
            && (card.NeedMoney is > 0 and var price && _dealBefore.Money is { } before && c.World.Host.Money is { } now && before - now == price
                || RewardsHave(c, task) > _dealBefore.Rewards);
 
     private int RewardsHave(BrainContext c, int task)
-        => Card(task) is { DoneByTaking: true, Quest.RewardChoices: { } choices }
+        => Card(task) is { OnTake: true, Quest.RewardChoices: { } choices }
             ? c.World.Inventory.Where(i => choices.Any(choice => choice.Any(r => r.Tid == i.Tid))).Sum(i => i.Count) : 0;
 
     // Подойти к NPC и заговорить; потом (Dialog) — взять или сдать задание и закрыть окно
@@ -2150,13 +2154,15 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             // Вызов не удался — мог и дойти: тоже считаем просьбой
             _dealOnce = _dealAccept && _queueRun is not null && AskOnce(_dealTask) && sent is SubmitStatus.Sent or SubmitStatus.Failed;
             if (_dealOnce)
-                _queueRun!.Queue.MarkAsked(c.World.Host.Name, _dealTask, done: false);
+                _queueRun!.Queue.MarkAsked(c.World.Host.Name, DeferKey(_dealTask, accept: true), done: false);
             (_stage, _stageAt) = (Stage.Deal, c.Now);
             return true;
         }
 
-        var has = quests.Any(q => q.Id == _dealTask);
-        var instant = _dealAccept && !has && (Paid(c, _dealTask) || c.Now - _stageAt >= DialogWait && DoneOnTake(c, DeferKey(_dealTask, accept: true)));
+        // Берём вариант «одно из» — учёт по родителю; в журнале он сам (взят и другой вариант — игроком) — взято
+        var key = DeferKey(_dealTask, _dealAccept);
+        var has = quests.Any(q => q.Id == _dealTask || q.Id == key);
+        var instant = _dealAccept && !has && (Paid(c, _dealTask) || c.Now - _stageAt >= DialogWait && DoneOnTake(c, _dealTask, key));
         var done = _dealAccept ? has || instant : !has;
         Status = _dealAccept ? $"задания: беру {_dealTask}" : $"задания: сдаю {_dealTask}";
         if (!done && c.Now - _stageAt < DealWait)
@@ -2170,11 +2176,11 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             (_offers, _plan) = (null, null);
             // Мелькнёт в журнале и пропадёт, пока идёт разговор, — QueueTick увидит, что оно там было
             if (_dealOnce && has)
-                _journalSeen[_dealTask] = null;
+                _journalSeen[key] = null;
             else if (_dealOnce)
-                _queueRun?.Queue.MarkAsked(c.World.Host.Name, _dealTask, done: true);
+                _queueRun?.Queue.MarkAsked(c.World.Host.Name, key, done: true);
             if (instant || !_dealAccept)
-                HandedIn(quests, instant ? DeferKey(_dealTask, accept: true) : _dealTask, c.Now);
+                HandedIn(quests, key, c.Now);
             if (!_dealAccept && _guide.Scripts?.TryGetValue(_dealTask, out var script) == true && script.After.Count > 0)
             {
                 // Окно не закрываем: шаги — у того же NPC
@@ -2191,7 +2197,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         else if (_dealOnce)
         {
             // Не видно, прошло ли, — строка «застряла» (QueueTick), ещё раз не просим
-            _queueRun?.Queue.MarkAsked(c.World.Host.Name, _dealTask, done: false);
+            _queueRun?.Queue.MarkAsked(c.World.Host.Name, key, done: false);
             (_tries, _offers, _plan) = (0, null, null);
         }
         else if (++_tries >= DealTries)

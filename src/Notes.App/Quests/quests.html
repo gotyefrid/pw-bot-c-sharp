@@ -237,6 +237,9 @@
   .qmainc{min-width:0}
   .qacts{display:flex;gap:4px;flex-wrap:wrap;margin-top:4px}
   .qacts .btn.flat{padding:2px 6px}
+  .qpick{display:flex;gap:4px;flex-wrap:wrap;align-items:center;margin-top:4px}
+  .qpick .btn.flat{border:1px solid var(--accent);padding:3px 8px}
+  .qpick .btn.flat[aria-pressed="true"]{background:var(--accent);color:var(--bg)}
   .qcell{min-width:0;font-size:11.5px;padding-top:2px}
   .qcell .tag{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-block;vertical-align:top}
   .qcell.hold .tag{outline:1.5px solid var(--bad);outline-offset:1px}
@@ -1211,6 +1214,7 @@
       const what = r.chain ? "вся цепочка, " + r.n + "-й из " + r.of : "только этот квест";
       const why = r.why === "делаю" || crew && !(r.state === "wait" || r.state === "stuck") ? null : r.why;
       body.appendChild(el("div", "qsub" + (r.state === "stuck" || r.state === "wait" ? " warn" : ""), [why, what].filter(Boolean).join(" · ")));
+      (r.picks || []).forEach(p => body.appendChild(pickRow(p, crew)));
       if (r.stones && !crew) body.appendChild(el("div", "qsub", "Камни: " + r.stones));
       if (r.segs) {
         const segs = el("div", "segs");
@@ -1230,6 +1234,23 @@
       card.appendChild(row);
       if (open && r.links) card.appendChild(queueDetails(r));
       return card;
+    }
+
+    // Выбор в строке: ветка развилки или вариант задания «одно из» — кнопками, как в окне NPC; пока не взято, можно передумать
+    function pickRow(p, crew) {
+      const box = el("div", "qpick");
+      box.setAttribute("role", "group");
+      const done = p.options.some(o => o.picked);
+      const ask = (crew ? p.nick + ": " : "") + (done ? "выбрано" : "выберите") + (p.name ? " в «" + p.name + "»" : ", что дальше");
+      box.setAttribute("aria-label", ask);
+      box.appendChild(el("span", "qsub" + (done ? "" : " warn"), ask));
+      p.options.forEach(o => {
+        const hint = [o.name, o.info, o.where ? "другая локация: " + o.where : null].filter(Boolean).join(" · ");
+        const b = flatBtn(o.name + (o.lv ? " " + o.lv : ""), hint, x => queueCmd({ do: "choose", id: o.id, who: p.nick }, x));
+        b.setAttribute("aria-pressed", o.picked ? "true" : "false");
+        box.appendChild(b);
+      });
+      return box;
     }
 
     // Подробности строки: звенья (сдано зачёркнуто, текущее зелёным, будущие серым, другая локация отмечена), варианты с «+»
@@ -1259,7 +1280,7 @@
         d.appendChild(who);
       }
       if (r.choices && r.choices.length) {
-        d.appendChild(el("div", "title", "Варианты — выбирает игрок"));
+        d.appendChild(el("div", "title", "В стороне от цепочки — можно добавить отдельно"));
         r.choices.forEach(c => {
           const line = el("div", "row");
           line.appendChild(withLv(el("span"), c.name + placeText(c), c.lv, c.name));

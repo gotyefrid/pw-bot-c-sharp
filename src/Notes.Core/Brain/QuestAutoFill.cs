@@ -70,13 +70,18 @@ public static class QuestAutoFill
                     .FirstOrDefault(b => b is not null) is { } branches
                 ? $"развилка — выбираете вы: {string.Join(" или ", branches.Select(Title))}"
                 : null;
+        // «Одно из»: подходит один вариант — выбирать нечего
+        QuestInfo? Option(QuestInfo q) => QuestChoices.Option(q, [], f.Card, w.Host.Class, w.Host.Level);
+        string OptionWhy(QuestInfo q) => QuestChoices.Fit(q, f.Card, w.Host.Class, w.Host.Level) is { Count: > 0 } fit
+            ? $"развилка — выбираете вы: {string.Join(" или ", fit.Select(QuestPlanner.Title))}" : "ни один вариант не подходит по уровню или классу";
         var fill = Fill(plan,
             q => Why(q, f.Rules, f.Where(q.Id), f.Queue.Stuck.TryGetValue(q.Id, out var stuck) && stuck.Until is null)
                  ?? (f.Taken.Any(t => t.Id == q.Id) ? null
                      : f.Chains?.Repurchase(q.Id) == true ? "повторная покупка за деньги"
-                     : q.Options.Count > 0 && QuestRules.OptionOf(q) is null ? QuestRules.PlayerChooses
+                     : q.Options.Count > 0 && Option(q) is null ? OptionWhy(q)
                      // Сделал — игра даёт его снова: автосбор покупал бы по кругу
-                     : f.Card(q.Id) is { DoneByTaking: true, CanRedo: true } ? "выполняется при взятии, повторяемое — добавьте сами" : null)
+                     : f.Card(q.Id)?.CanRedo == true && f.Card(q.Options.Count > 0 ? Option(q)!.Id : q.Id)?.OnTake == true
+                         ? "выполняется при взятии, повторяемое — добавьте сами" : null)
                  ?? Fork(q),
             ChainOf, f.Queue.State.Rows.SelectMany(links).ToHashSet(), id => f.Taken.FirstOrDefault(t => t.Id == id));
         // Два уровня подготовленного квеста — не цепочка

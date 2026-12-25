@@ -81,8 +81,10 @@ public sealed record QuestCard(QuestInfo Quest)
     /// <summary>
     /// Выполняется прямо при взятии («подождать» 0 с, без сдачи NPC): в журнал не попадает или мелькает в нём. Взял — уже сделал.
     /// </summary>
-    public bool DoneByTaking => Quest.Goal == QuestGoals.Instant && Quest.ParentId == 0 && WaitSeconds is not > 0
-                                && (ByNpc is { } byNpc ? !byNpc : Quest.AwardNpc == 0);
+    public bool DoneByTaking => OnTake && Quest.ParentId == 0;
+
+    /// <summary>То же и для подзадания: вариант «одно из» (обмен, ставка) тоже выполняется при взятии.</summary>
+    public bool OnTake => Quest.Goal == QuestGoals.Instant && WaitSeconds is not > 0 && (ByNpc is { } byNpc ? !byNpc : Quest.AwardNpc == 0);
 
     /// <summary>Выдаётся само: игра просит его у сервера, как только можно взять (к NPC идти не нужно).</summary>
     public bool? AutoDeliver { get; init; }

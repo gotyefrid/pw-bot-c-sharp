@@ -29,6 +29,17 @@ public sealed record QueueFacts(QuestQueue Queue, QuestChains? Chains, int? Clas
     /// </summary>
     public Func<int, QuestInfo?>? Current { get; init; }
 
+    /// <summary>Ник персонажа: выбор в очереди (<see cref="QuestQueueState.Picks"/>) у каждого свой.</summary>
+    public string Nick { get; init; } = "";
+
+    /// <summary>Сданные и взятые вместе с выбранными ветками — по ним цепочки, как у бота.</summary>
+    public HashSet<int> Chosen => QuestChoices.Chosen(Queue.State.Picks, Nick, new HashSet<int>(Done.Concat(Taken)));
+
+    /// <summary>Что персонажу выбирать в строке (<see cref="QuestChoices.Of"/>).</summary>
+    public IReadOnlyList<QuestPick> Picks(QuestQueueRow row)
+        => Prepared?.Invoke(row.Id) is not null || ChainsReading ? []
+            : QuestChoices.Of(Nick, row, Chains, Class, Level, new HashSet<int>(Done.Concat(Taken)), Queue.State.Picks, Card);
+
     /// <summary>Задание в мире, но моб цели живёт и в другой локации — её название (<see cref="QuestWhere.Inside"/>): только для плашки.</summary>
     public Func<int, string?>? Inside { get; init; }
 
@@ -208,7 +219,7 @@ public static class QueueJson
     }
 
     /// <summary>
-    /// Строка ждёт выбора ветки игроком (заметка «ждёт выбора игрока: Ник — X или Y»): держат её только те, чей выбор нужен; другая
+    /// Строка ждёт выбора игрока (ветки или варианта «одно из»; заметка «ждёт выбора игрока: Ник — X или Y»): держат её только те, чей выбор нужен; другая
     /// заметка — null (держат по клеткам, <see cref="Holders"/>).
     /// </summary>
     public static IReadOnlyList<bool>? ForkHolders(string? note, IReadOnlyList<string> nicks)
@@ -288,7 +299,7 @@ public static class QueueJson
 
     /// <summary>Звенья строки по сданному и взятому — как у бота.</summary>
     public static QuestChain? PathOf(QueueFacts f, QuestQueueRow row)
-        => f.Prepared?.Invoke(row.Id) is null && row.Chain && f.Chains is { } chains ? chains.Path(row.Id, f.Class, new HashSet<int>(f.Done.Concat(f.Taken))) : null;
+        => f.Prepared?.Invoke(row.Id) is null && row.Chain && f.Chains is { } chains ? chains.Path(row.Id, f.Class, f.Chosen) : null;
 
     // Все звенья строки: подготовленный квест — по уровню и взятым, цепочка — по пути, иначе само задание
     private static IReadOnlyList<int> LinksOf(QueueFacts f, QuestQueueRow row) => f.Prepared?.Invoke(row.Id) ?? PathOf(f, row)?.Links ?? [row.Id];
@@ -330,6 +341,8 @@ public static class QueueJson
         };
         if (path is not null && links.Count > 1)
             view["segs"] = new string(links.Select((id, i) => f.Done.Contains(id) ? 'd' : i >= cutAt || f.Elsewhere(id) is not null ? 'o' : id == current ? 'a' : 'n').ToArray());
+        if (PicksOf(f, row) is { Count: > 0 } picks)
+            view["picks"] = picks;
         if (!open)
             return view;
 
@@ -342,12 +355,41 @@ public static class QueueJson
             ["where"] = f.Elsewhere(id),
             ["inside"] = f.Inside?.Invoke(id),
         }));
-        // Варианты: ветки развилки на конце и «одно из» сбоку — поставить в очередь игрок может любой
-        var choices = (path?.Branches ?? []).Concat(path?.Side ?? []).Distinct().ToList();
+        // Сбоку от цепочки (тупики и «любой из» в прошлом) — поставить в очередь отдельной строкой игрок может любой
+        var choices = path?.Side ?? [];
         if (choices.Count > 0)
             view["choices"] = new JArray(QuestLevels.Sort(choices, id => f.Levels(id), id => Name(f, id)).Select(id => new JObject { ["id"] = id, ["name"] = Name(f, id), ["lv"] = f.Levels(id).Label, ["where"] = f.Elsewhere(id), ["inside"] = f.Inside?.Invoke(id) }));
         return view;
     }
+
+    /// <summary>
+    /// Кнопки выбора в строке: у каждого выбора — чей (<c>nick</c>), в каком задании (<c>name</c>, у развилки — нет) и варианты
+    /// (<c>options</c>: номер, название, уровень, место, <c>picked</c> — выбран сейчас, <c>info</c> — что придётся делать и отдать).
+    /// </summary>
+    public static JArray PicksOf(QueueFacts f, QuestQueueRow row)
+        => new(f.Picks(row).Select(p => new JObject
+        {
+            ["nick"] = p.Nick,
+            ["name"] = p.Part ? Name(f, p.Quest) : null,
+            // Варианты «одно из» — в порядке окна NPC, ветки — по уровню
+            ["options"] = new JArray((p.Part ? p.Options : QuestLevels.Sort(p.Options, id => f.Levels(id), id => Name(f, id))).Select(id => new JObject
+            {
+                ["id"] = id, ["name"] = Name(f, id), ["lv"] = f.Levels(id).Label, ["where"] = f.Elsewhere(id), ["inside"] = f.Inside?.Invoke(id),
+                ["picked"] = id == p.Id, ["info"] = Info(f.Card(id)),
+            })),
+        }));
+
+    // Вариант коротко, для подсказки: цель, сколько денег отдать, умеет ли бот
+    private static string? Info(QuestCard? card)
+        => card is null ? null : string.Join("; ", new[]
+        {
+            $"цель: {QuestGoals.Text(card.Quest.Goal)}",
+            card.NeedMoney is > 0 and var need ? $"нужно денег: {need}" : null,
+            card.MoneyWanted is > 0 and var wanted ? $"отдать денег: {wanted}" : null,
+            QuestRules.CannotDo(card.Quest, NoRules) is not null ? "бот сам не сделает" : null,
+        }.OfType<string>());
+
+    private static readonly Settings.QuestSettings NoRules = new();
 
     // Состояние строки и почему — простыми словами
     private static (string Kind, string? Why) State(QueueFacts f, QuestQueueRow row, QuestChain? path, List<int> pending, string? cut, int index)
@@ -355,7 +397,7 @@ public static class QueueJson
         if (pending.Count == 0 && f.ChainsReading)
             return ("wait", "игра ещё грузит список заданий");
         if (pending.Count == 0)
-            return path is { End: QuestChainEnd.Fork } fork ? ("wait", $"ждёт выбора: дальше {string.Join(" или ", fork.Branches.Select(id => Title(f, id)))} — добавьте ветку")
+            return path is { End: QuestChainEnd.Fork } fork ? ("wait", $"ждёт выбора: дальше {string.Join(" или ", fork.Branches.Select(id => Title(f, id)))} — выберите в строке")
                 : cut is not null ? ("wait", $"дальше {cut} — добавьте его отдельной строкой")
                 : ("done", "сделано");
         var stuck = pending.Select(id => f.Queue.Stuck.TryGetValue(id, out var s) && f.Queue.IsStuck(id, f.Now) ? s : null).FirstOrDefault(s => s is not null);
@@ -370,9 +412,11 @@ public static class QueueJson
             // «Поговорить» (и последняя часть «поговорить») считать нечего: взято — значит готово к сдаче
             return ("queued", (f.Progress?.Invoke(taken) ?? (f.Ready(taken) ? "готово к сдаче" : null)) is { } progress
                 ? $"{Title(f, taken)}: {progress}" : $"{Title(f, taken)} — взято");
+        var card = f.Card(first);
+        if (card is { Quest.Options.Count: > 0 } && !(card.MinLevel > f.Level) && f.Picks(row).FirstOrDefault(p => p.Id == 0 && p.Part && p.Quest == first) is { } ask)
+            return ("wait", $"ждёт выбора: {string.Join(" или ", ask.Options.Select(id => Title(f, id)))} — выберите в строке");
         if (f.Offered.Contains(first) || pending.Any(f.Offered.Contains))
             return ("queued", "можно взять");
-        var card = f.Card(first);
         if (card?.MinLevel is > 0 and var min && min > f.Level)
             return ("wait", $"ждёт {min} уровня");
         if (path is { Side.Count: > 0 } && pending.Count > 0 && card is not null && card.Quest.GiverNpc == 0)

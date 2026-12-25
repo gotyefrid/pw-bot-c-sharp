@@ -50,6 +50,33 @@ public sealed class GroupInfo
     [JsonConverter(typeof(QueueConverter))]
     public List<QuestQueueRow> Queue { get; set; } = [];
 
+    /// <summary>Что игрок выбрал в строках очереди (<see cref="QuestQueueState.Picks"/>).</summary>
+    [JsonConverter(typeof(PicksConverter))]
+    public List<QuestPick> Picks { get; set; } = [];
+
+    // Негодная запись — мимо: строка просто снова ждёт выбора
+    private sealed class PicksConverter : JsonConverter<List<QuestPick>>
+    {
+        public override bool CanWrite => false;
+
+        public override void WriteJson(JsonWriter writer, List<QuestPick>? value, JsonSerializer serializer) => throw new NotSupportedException();
+
+        public override List<QuestPick> ReadJson(JsonReader reader, Type objectType, List<QuestPick>? existingValue, bool hasExistingValue, JsonSerializer serializer)
+            => (JToken.ReadFrom(reader) as JArray ?? []).Select(Read).OfType<QuestPick>().ToList();
+
+        private static QuestPick? Read(JToken item)
+        {
+            try
+            {
+                return item.ToObject<QuestPick>() is { Nick.Length: > 0, Options: { } options } pick && options.Contains(pick.Id) ? pick : null;
+            }
+            catch (Exception e) when (e is JsonException or FormatException or OverflowException or ArgumentException)
+            {
+                return null;
+            }
+        }
+    }
+
     // Читает терпимо: негодная строка — мимо, а не весь groups.json в .bad
     private sealed class QueueConverter : JsonConverter<List<QuestQueueRow>>
     {
@@ -86,7 +113,7 @@ public sealed class GroupInfo
     public GroupInfo Copy() => new()
     {
         Id = Id, Uid = Uid, Server = Server, Members = [.. Members], WaitMinutes = WaitMinutes, KeepLeader = KeepLeader, GatherRadius = GatherRadius,
-        ReviveWaitSeconds = ReviveWaitSeconds, Scope = Scope, AutoGather = AutoGather, Queue = [.. Queue],
+        ReviveWaitSeconds = ReviveWaitSeconds, Scope = Scope, AutoGather = AutoGather, Queue = [.. Queue], Picks = [.. Picks],
     };
 }
 

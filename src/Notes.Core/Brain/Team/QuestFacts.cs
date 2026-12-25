@@ -136,7 +136,7 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
     public IReadOnlyDictionary<int, (int Link, int Quest)>? Links { get; init; }
 
     /// <summary>
-    /// Строки очереди группы, где его путь кончился развилкой, а ветку он не выбрал: место строки → «ждёт выбора игрока: Ник — X или Y».
+    /// Строки очереди группы, где он не выбрал ветку развилки или вариант «одно из»: место строки → «ждёт выбора игрока: Ник — X или Y».
     /// Строку он держит, группа её откладывает, пока игрок не выберет.
     /// </summary>
     public IReadOnlyDictionary<int, string> Choices { get; init; } = new Dictionary<int, string>();
@@ -199,11 +199,15 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
         if (w.Quests is not { } taken)
             return null;
         var done = (w.QuestsDone ?? []).Where(d => !d.Failed).Select(d => d.Id).ToHashSet();
-        var chosen = new HashSet<int>(done.Concat(taken.Select(q => q.Id)));
+        var have = new HashSet<int>(done.Concat(taken.Select(q => q.Id)));
+        var chosen = QuestChoices.Chosen(queue.State.Picks, w.Host.Name, have);
+        var made = QuestChoices.Made(queue.State.Picks, w.Host.Name, have);
+        // «Одно из» без выбора бот не берёт
+        bool Decided(QuestInfo q) => q.Options.Count == 0 || QuestChoices.Option(q, made, card, w.Host.Class, w.Host.Level) is not null;
         var links = QuestQueue.LinksOf(chains, w.Host.Class, chosen, PreparedQuests.Links(prepared ?? [], taken, w.Host.Level));
-        var given = offers.ToList();
-        var next = queue.State.Rows.Select(r => links(r).FirstOrDefault(id => !done.Contains(id) && chains?.CanReach(id, w.Host.Class, done) != false)).Where(id => id != 0 && !chosen.Contains(id))
-            .Where(id => given.All(o => o.Id != id)).Select(id => card(id)?.Quest).OfType<QuestInfo>().Where(q => q.GiverNpc != 0);
+        var given = offers.Where(Decided).ToList();
+        var next = queue.State.Rows.Select(r => links(r).FirstOrDefault(id => !done.Contains(id) && chains?.CanReach(id, w.Host.Class, done) != false)).Where(id => id != 0 && !have.Contains(id))
+            .Where(id => given.All(o => o.Id != id)).Select(id => card(id)?.Quest).OfType<QuestInfo>().Where(q => q.GiverNpc != 0 && Decided(q));
         var named = queue.State.Rows.SelectMany(links).Select(id => card(id)?.Quest.Name).OfType<string>().ToList();
         var mine = new QuestSettings { SkipNames = rules.SkipNames.Where(n => !named.Any(q => string.Equals(q.Trim(), n.Trim(), StringComparison.OrdinalIgnoreCase))).ToList() };
         var at = QuestQueue.Places(queue.State.Rows, links).ToDictionary(p => p.Key, p => p.Value);
