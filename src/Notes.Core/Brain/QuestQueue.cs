@@ -354,7 +354,8 @@ public sealed class QuestQueue(IReadOnlyList<QuestQueueRow>? rows = null, QuestQ
             if (!State.Picks.Contains(pick))
             {
                 Release([pick.Quest]);
-                Set(State.Rows, picks: State.Picks.Where(p => (p.Nick, p.Quest) != (pick.Nick, pick.Quest)).Append(pick).ToList());
+                // Награда порядка дел не меняет: начатый шаг группы не выбираем заново
+                Set(State.Rows, edit: !pick.Reward, picks: State.Picks.Where(p => (p.Nick, p.Quest) != (pick.Nick, pick.Quest)).Append(pick).ToList());
             }
             return pick.Reward ? $"{pick.Nick}: награда выбрана" : $"{pick.Nick}: выбрано {title(pick.Id)}";
         }

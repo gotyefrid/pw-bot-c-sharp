@@ -677,4 +677,29 @@ public class CircleTests
         // Больше делать некому — теперь застряла
         Assert.Contains("том 28", _queue.Stuck[8397].Why);
     }
+
+    // Выбор награды — не правка порядка: задание с лимитом времени круг не перебивает
+    [Fact]
+    public void Group_RewardPick_DoesNotLetTimedIn()
+    {
+        _choice = true;
+        Add("Альфа", 95, House).Done.Add(8397);
+        var beta = Add("Бета", 75, Tome(20));
+        beta.Done.Add(8397);
+        Group();
+        Row(8397);
+        Row(Timed);
+        Run(() => beta.Item == Tome(22));
+        foreach (var h in _heroes)
+        {
+            h.World.Quests = [Talk(Timed)];
+            h.Done.Add(Timed);
+        }
+        Run(ticks: 6);
+
+        _queue.Choose(Chain.RewardPick("Альфа", 95, [], Card)! with { Id = 47435 }, i => $"{i}");
+        Run();
+
+        Assert.True(At("Бета accept-task 8378") < At($"Бета return-task {Timed}"), Dump());
+    }
 }

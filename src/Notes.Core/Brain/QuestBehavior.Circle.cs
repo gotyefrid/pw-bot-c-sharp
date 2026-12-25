@@ -154,7 +154,7 @@ public sealed partial class QuestBehavior
         {
             var ask = $"{TeamPlanner.ForkWait}: {(group.Length > 0 ? $"{w.Host.Name} — " : "")}награда — {string.Join(" или ", pick.Options.Select(i => ItemTitle((uint)i)))}";
             // Группа: пока кто-то ещё в пути или сдаёт, жду здесь же; остались только такие, как я, — строка ждёт игрока, группа идёт дальше
-            var last = GroupCircles(c, group).Count == 0;
+            var last = GroupCircles(c, group).Count == 0 && !GroupUnknown(c, group);
             Run(!last, ask);
             _circle = _circle! with { Ask = ask };
             if (last && group.Length > 0)
@@ -182,6 +182,11 @@ public sealed partial class QuestBehavior
             : _groups.Members(group).Where(m => !string.Equals(m.Nick, c.World.Host.Name, StringComparison.OrdinalIgnoreCase))
                 .Select(m => (m.Nick, Circle: _team.Last(m.Nick)?.Circle)).Where(m => m.Circle is not null)
                 .Select(m => (m.Nick, m.Circle!.Value.Stage, m.Circle.Value.Round)).ToList();
+
+    // О ком-то ещё не знаем, делает ли он круг: только запустились или вылетел со своей строкой
+    private bool GroupUnknown(BrainContext c, string group)
+        => _team is not null && _groups?.Members(group).Any(m => _team.Of([m.Nick], c.Now).Count == 0 && _team.Last(m.Nick) is not { Rows.Count: 0 }
+            && !string.Equals(m.Nick, c.World.Host.Name, StringComparison.OrdinalIgnoreCase)) == true;
 
     // Кто-то ещё с наградой на руках ждёт выбора игрока: его круг — не в счёт (Circle — null), а строка — его
     private bool GroupChooses(BrainContext c, string group)
