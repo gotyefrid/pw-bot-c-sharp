@@ -52,7 +52,7 @@ public sealed class SkillIcons
     private readonly IconAtlas _atlas;
     private readonly IconImage? _normalAttack;
 
-    private SkillIcons(Dictionary<int, string> files, Dictionary<int, SkillKind> kinds, IconAtlas atlas, IconImage? normalAttack = null,
+    internal SkillIcons(Dictionary<int, string> files, Dictionary<int, SkillKind> kinds, IconAtlas atlas, IconImage? normalAttack = null,
         Dictionary<int, uint>? stubs = null)
     {
         _files = files;

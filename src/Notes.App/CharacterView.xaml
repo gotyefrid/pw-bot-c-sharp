@@ -1299,8 +1299,15 @@
               <Button DockPanel.Dock="Right" Style="{StaticResource FlatButton}" Content="{Binding SkillLimits.Title}" Click="OpenSkillLimits"
                       VerticalAlignment="Center" ToolTip="Исключения: какие скиллы не учить вовсе или не выше какого уровня" />
               <CheckBox Style="{StaticResource Switch}" Content="Учить скиллы сам" IsChecked="{Binding Develop.AutoSkills}"
-                        ToolTip="Бот учит все скиллы класса, которые можно выучить сейчас (уровень, дух, деньги, книга), кроме «Ограничений», — в «Выполнении квестов» и «Бить мобов», вне боя. Сначала ранние и дешёвые, по уровню за раз; не хватает ни на что — копит" />
+                        ToolTip="Бот учит все скиллы класса, которые можно выучить (уровень, дух, деньги, книга), кроме «Ограничений», — в «Выполнении квестов» и «Бить мобов», вне боя. Если сервер учит только у учителя, бот сам сходит к нему и вернётся. Сначала ранние и дешёвые; не хватает ни на что — копит" />
             </DockPanel>
+            <WrapPanel Margin="0,6,0,0" IsEnabled="{Binding Develop.AutoSkills}"
+                       ToolTip="Когда персонаж дойдёт до такого уровня, бот за один раз выучит всё, на что хватит денег и духа">
+              <TextBlock Text="Учить на каждом" VerticalAlignment="Center" />
+              <TextBox Style="{StaticResource Number}" Width="44" Margin="6,0,4,0" Text="{Binding Develop.LearnEvery, UpdateSourceTrigger=LostFocus}" />
+              <TextBlock Text="{Binding Develop.LearnEveryEnd}" VerticalAlignment="Center" />
+              <TextBlock Text="{Binding Develop.LearnEveryHint}" Style="{StaticResource Muted}" FontSize="11.5" VerticalAlignment="Center" Margin="10,0,0,0" />
+            </WrapPanel>
             <DockPanel Margin="0,6,0,0">
               <TextBox DockPanel.Dock="Right" Style="{StaticResource Number}" Width="90"
                        Text="{Binding Develop.KeepMoney, UpdateSourceTrigger=LostFocus}"

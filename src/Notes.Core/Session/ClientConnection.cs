@@ -62,7 +62,8 @@ public sealed partial class ClientConnection : IDisposable
     private readonly TroubleTimer _worldTrouble = new(TimeSpan.FromSeconds(15));
     private readonly TroubleTimer _handlerTrouble = new(TimeSpan.Zero);
     private volatile SkillNames _skillNames = SkillNames.Empty;
-    private volatile SkillIcons _skillIcons = SkillIcons.Empty;
+    private volatile SkillIcons _skillIcons;
+    private readonly SkillIcons? _ownSkills;
     // Справочник бафов нужен только окну (выбор бафа в условии) — читается при первом вопросе
     private readonly Lazy<BuffCatalog> _buffs;
     // Строки окон игры (шаблон «Вы говорите с …») — читаются при первом шёпоте
@@ -78,8 +79,10 @@ public sealed partial class ClientConnection : IDisposable
     public WorldRequests Requests => _requests;
     private bool _disposed;
 
-    private ClientConnection(GameProcess game, ClientLock? clientLock, ProfileData profile, Logger logger)
+    private ClientConnection(GameProcess game, ClientLock? clientLock, ProfileData profile, Logger logger, GameRoots? roots = null, SkillIcons? skills = null)
     {
+        _ownSkills = skills;
+        _skillIcons = skills ?? SkillIcons.Empty;
         _game = game;
         _clientLock = clientLock;
         _profile = profile;
@@ -89,7 +92,7 @@ public sealed partial class ClientConnection : IDisposable
             _log.Warning($"PID {game.Pid} уже подключён в другом окне — не запускайте двух ботов на один клиент");
 
         // База ищется в коде клиента — сразу, один раз на подключение
-        _roots = GameRoots.Find(game, game.MainModuleBase, profile);
+        _roots = roots ?? GameRoots.Find(game, game.MainModuleBase, profile);
         try
         {
             _log.Info($"База: [модуль + 0x{_roots.Pointer - game.MainModuleBase:X}]");
@@ -128,12 +131,15 @@ public sealed partial class ClientConnection : IDisposable
     }
 
     /// <summary>Открыть клиент для чтения. Снимки пойдут после <see cref="Start"/> — сначала подписаться на события.</summary>
-    public static ClientConnection Open(int pid, ProfileData profile, Logger logger)
+    public static ClientConnection Open(int pid, ProfileData profile, Logger logger) => Open(pid, profile, logger, null, null);
+
+    /// <summary>Для тестов: игра разложена в памяти самих тестов — где база и описания скиллов, говорят они, а не код клиента.</summary>
+    internal static ClientConnection Open(int pid, ProfileData profile, Logger logger, GameRoots? roots, SkillIcons? skills)
     {
         var game = GameProcess.Open(pid);
         try
         {
-            return new ClientConnection(game, ClientLock.TryTake(pid), profile, logger);
+            return new ClientConnection(game, ClientLock.TryTake(pid), profile, logger, roots, skills);
         }
         catch
         {
@@ -313,7 +319,7 @@ public sealed partial class ClientConnection : IDisposable
                 drainMark: drainMark, alert: alert, land: travel.Land, killedByPlayer: killedByPlayer, masters: TeleportMasters,
                 catalog: () => Catalog().Catalog, rewardGear: _profile.RewardGear, vendors: Vendors,
                 skillNeed: (skill, level) => skillNeeds.Read(_skillIcons.StubOf(skill), level), skillsOfClass: SkillsOfClass,
-                mapWay: way, landNow: () => Travel(MapNow()).Land, townPoint: TownPoint, jumps: _jumps);
+                mapWay: way, landNow: () => Travel(MapNow()).Land, townPoint: TownPoint, jumps: _jumps, teachers: Teachers);
             var memoryLog = _logger.For(LogSources.Memory);
             var inspector = new ProcessInspector(_game);
             var guard = new GameMemoryGuard(inspector.QueryFreeMemory, memoryLog);
@@ -570,6 +576,8 @@ public sealed partial class ClientConnection : IDisposable
             else
                 _log.Debug($"Названия скиллов: {names.Count}");
 
+            if (_ownSkills is not null)
+                return;
             try
             {
                 var icons = SkillIcons.Load(_game, _profile, out problem);

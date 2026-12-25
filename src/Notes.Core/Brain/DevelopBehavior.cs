@@ -19,7 +19,9 @@ namespace Notes.Core.Brain;
 /// пришли разными пакетами и снимок между ними. И только когда уровень, очки, характеристики и надетое не менялись <see cref="Steady"/>:
 /// сменённая вещь видна сразу, а характеристики с её бонусом приходят следом. Почему сейчас не вкладывает — <see cref="Note"/> (для окна).
 /// <para>
-/// Скиллы — где сервер учит без учителя (<see cref="Capability.LearnAnywhere"/>), при <see cref="Settings.DevelopSettings.AutoSkills"/> раз в <see cref="SkillsEvery"/>: все скиллы класса
+/// Скиллы, при <see cref="Settings.DevelopSettings.AutoSkills"/>, — когда наступила учёба (<see cref="LearnSchedule"/>: уровень кратен N),
+/// до конца: всё, на что хватает; не хватает ни на что — копим, учёба не закрывается. Где сервер учит без учителя
+/// (<see cref="Capability.LearnAnywhere"/>) — на месте, иначе — один поход к учителям (<see cref="LearnErrand"/>). Учим все скиллы класса
 /// (<see cref="BrainContext.SkillsOfClass"/>), кроме ограничений <see cref="Settings.DevelopSettings.SkillLimits"/>; какой учить —
 /// <see cref="NextSkill"/> (требования — из клиента, <see cref="BrainContext.SkillNeed"/>); строка для окна — <see cref="SkillNote"/>;
 /// открыть окно «Умения» (на 1.4.6 без
@@ -30,7 +32,10 @@ namespace Notes.Core.Brain;
 /// учёбы — окно закрывается.
 /// </para>
 /// </summary>
-public sealed class DevelopBehavior : IBehavior, IMultiStepBehavior, IWatchingBehavior
+/// <param name="home">Куда вернуться от учителя («Бить мобов»): тогда на другую карту не ходим. null — ведёт сам режим.</param>
+/// <param name="stay">Почему сейчас к учителю не ходить (группа); null — можно.</param>
+public sealed class DevelopBehavior(Func<BrainContext, Spot?>? home = null, Func<BrainContext, string?>? stay = null)
+    : IBehavior, IMultiStepBehavior, IWatchingBehavior
 {
     /// <summary>Что учить: уровень <see cref="Level"/> скилла <see cref="Goal"/>; <see cref="Saving"/> — не хватает духа или денег (копим).</summary>
     public sealed record SkillStep(TeachSkill Goal, int Level, SkillNeed? Need, string? Saving);
@@ -57,6 +62,11 @@ public sealed class DevelopBehavior : IBehavior, IMultiStepBehavior, IWatchingBe
     private BrainContext? _c;
     // Сервер не дал выучить: скилл → уровень перса тогда
     private readonly Dictionary<int, int> _refused = [];
+    private readonly LearnSchedule _schedule = new();
+    private readonly LearnErrand _errand = new(home);
+    // Чем кончилась прошлая учёба — в строку окна до следующей; учили ли что-то в этой
+    private string? _last;
+    private bool _lastProblem, _learnedAny;
     private DateTime _retryAt;
     private string? _seen;
     private DateTime _seenAt;
@@ -70,7 +80,7 @@ public sealed class DevelopBehavior : IBehavior, IMultiStepBehavior, IWatchingBe
     // Ход дошёл до нас в этом шаге мозга; нет — причину решает Observe (ход занял кто-то выше)
     private bool _ticked;
     public string? Status { get; private set; }
-    public string? InMiddle => _learn is not null ? "учу скилл" : null;
+    public string? InMiddle => _learn is not null || _errand.Talking ? "учу скилл" : null;
 
     public bool Tick(BrainContext c)
     {
@@ -78,6 +88,8 @@ public sealed class DevelopBehavior : IBehavior, IMultiStepBehavior, IWatchingBe
         _ticked = true;
         Status = null;
         var w = c.World;
+        var develop = c.Settings.Develop;
+        _schedule.Look(w.Host.Level, develop.LearnEvery, $"{develop.KeepMoney}|{string.Join(",", develop.SkillLimits.Select(l => $"{l.Skill}:{l.MaxLevel}"))}");
         if (_sent is not null)
         {
             if (!c.Mine.Any(a => ReferenceEquals(a, _sent)))
@@ -100,9 +112,9 @@ public sealed class DevelopBehavior : IBehavior, IMultiStepBehavior, IWatchingBe
             + string.Join(";", w.Equipment.Select(i => $"{i.Slot}:{i.Tid}:{i.Addons.Count}:{GearCompare.Broken(i)}"));
         if (seen != _seen)
             (_seen, _seenAt) = (seen, c.Now);
-        if (Points(c) || Skills(c))
+        if (!_errand.Active && Points(c) || Skills(c))
             return true;
-        Status = _saving;
+        Status ??= _saving;
         return false;
     }
 
@@ -205,17 +217,30 @@ public sealed class DevelopBehavior : IBehavior, IMultiStepBehavior, IWatchingBe
         var settings = c.Settings.Develop;
         if (!settings.AutoSkills)
         {
+            if (_errand.Active)
+                _errand.Cancel(c);
             (_saving, SkillNote) = (null, new DevelopNote("Скиллы не учу — учите сами", DevelopNoteKind.Idle));
             return false;
         }
-        if (c.Runner.Capabilities.WhyNot(Capability.LearnAnywhere) is { } no)
+        var here = c.Runner.Capabilities.Has(Capability.LearnAnywhere);
+        if (!here && c.Runner.Capabilities.WhyNot(Capability.LearnAtTeacher) is { } no)
         {
             (_saving, SkillNote) = (null, new DevelopNote($"Скиллы не учу: {no}", DevelopNoteKind.Problem));
             return false;
         }
-        if (c.Now < _skillsAt || c.Aggressor is not null || c.Fight.Busy || w.NpcDialogOpen == true || c.InMiddle is not null)
-            return false;
-        _skillsAt = c.Now + SkillsEvery;
+        if (!_errand.Active)
+        {
+            if (!_schedule.Due)
+            {
+                (_saving, _skillsAt) = (null, DateTime.MinValue);
+                SkillNote = new DevelopNote($"Скиллы: {(_last is null ? "" : _last + "; ")}следующая учёба на {LearnSchedule.Next(w.Host.Level, settings.LearnEvery)}-м уровне",
+                    _lastProblem ? DevelopNoteKind.Problem : DevelopNoteKind.Idle);
+                return false;
+            }
+            if (c.Now < _skillsAt || c.Aggressor is not null || c.Fight.Busy || w.NpcDialogOpen == true || c.InMiddle is not null)
+                return false;
+            _skillsAt = c.Now + SkillsEvery;
+        }
         if (w.Host.Class is not { } cls)
         {
             SkillNote = new DevelopNote("Скиллы: класс персонажа ещё неизвестен", DevelopNoteKind.Waiting);
@@ -233,47 +258,129 @@ public sealed class DevelopBehavior : IBehavior, IMultiStepBehavior, IWatchingBe
             SkillNote = new DevelopNote("Скиллы не учу до нового уровня: окно «Умения» не закрылось", DevelopNoteKind.Problem);
             return false;
         }
-        if (PotionStockBehavior.Needs(w, c.Settings.Potions).Count > 0)
+        var keepMoney = settings.KeepMoney ?? AutoKeepMoney(w.Host.Level);
+        bool Refused(int skill) => _refused.TryGetValue(skill, out var level) && level == w.Host.Level;
+        IReadOnlyList<SkillTeacher> teachers = [];
+        if (!here)
+        {
+            teachers = c.Teachers?.Invoke(w) ?? [];
+            if (teachers.Count == 0)
+            {
+                SkillNote = new DevelopNote("Скиллы не учу: учителя ещё не прочитаны (нужен любой NPC рядом)", DevelopNoteKind.Waiting);
+                return false;
+            }
+            // Чему не учит никто (пустышки в описаниях, скиллы только по событиям) — не в счёт
+            skills = skills.Where(s => teachers.Any(t => t.Skills.Contains(s.Id))).ToList();
+        }
+        SkillStep? Next(IReadOnlyList<Settings.SkillLimit> limits, IReadOnlyCollection<int>? taught = null)
+            => NextSkill(taught is null ? skills : skills.Where(s => taught.Contains(s.Id)).ToList(), limits, w, c.SkillNeed, Refused, keepMoney, !here);
+        if (_errand.Active)
+            return AtTeacher();
+        var step = Next(settings.SkillLimits);
+        _saving = null;
+        if (step is null)
+        {
+            // Без ограничений было бы что учить (или на что копить) — держат они
+            return Finished(settings.SkillLimits.Count > 0 && Next([]) is not null
+                ? "держат «Ограничения» — поднимите уровень у нужного скилла"
+                : _refused.Values.Contains(w.Host.Level) ? "сервер дал не всё, причина в логе" : "всё доступное выучено");
+        }
+        // Учили и на остальное не хватает — остальное на следующей учёбе
+        if (step.Saving is not null && _learnedAny)
+            return Finished($"на остальное не хватает ({step.Saving})");
+        // Лавки в сумке нет — за недостающими банками ходят, только когда их почти не осталось: ждать полного запаса — не учиться никогда
+        var potions = PotionStockBehavior.Needs(w, c.Settings.Potions);
+        if (c.Runner.Capabilities.Has(Capability.RemoteBuy) ? potions.Count > 0 : potions.Any(n => n.Urgent))
         {
             _saving = "скиллы — после банок: их меньше, чем «держать»";
             SkillNote = SkillWait("после банок — их меньше, чем «держать»");
             return false;
         }
-        SkillStep? Next(IReadOnlyList<Settings.SkillLimit> limits) => NextSkill(skills, limits, w, c.SkillNeed,
-            skill => _refused.TryGetValue(skill, out var level) && level == w.Host.Level, settings.KeepMoney ?? AutoKeepMoney(w.Host.Level));
-        var step = Next(settings.SkillLimits);
-        _saving = step?.Saving;
-        if (step is null)
-        {
-            // Без ограничений было бы что учить (или на что копить) — держат они
-            SkillNote = new DevelopNote(settings.SkillLimits.Count > 0 && Next([]) is not null
-                ? "Скиллы не учу: держат «Ограничения» — поднимите уровень у нужного скилла"
-                : "Скиллы: всё, что можно сейчас, выучено — жду уровня, духа или книги", DevelopNoteKind.Idle);
-            return false;
-        }
         if (step.Saving is { } saving)
         {
+            _saving = saving;
             SkillNote = SkillWait(saving);
             c.Say($"develop-saving-{step.Goal.Id}-{step.Level}", $"Скиллы: {saving}", LogLevel.Info, 3600);
             return false;
         }
+        if (!here)
+            return WhyStay(c, teachers) is { } why ? Stay(c, why) : AtTeacher();
         SkillNote = new DevelopNote($"Скиллы: учу «{step.Goal.Name}» ур. {step.Level}", DevelopNoteKind.Doing);
         c.Log.Info($"Учу «{step.Goal.Name}» до {step.Level}");
         (_learn, _stage, _closeTries) = (step, Stage.Open, 0);
         return Learning(c, step);
+
+        bool AtTeacher()
+        {
+            var busy = _errand.Tick(c, teachers, taught => Next(settings.SkillLimits, taught),
+                () => Ready(skills, settings.SkillLimits, w, c.SkillNeed, Refused, true).Where(r => Lack(w, r.Need, keepMoney).Count == 0).Select(r => r.Skill.Id).ToList(),
+                skill => _refused[skill] = w.Host.Level);
+            Status = _errand.Status;
+            if (Status is { } doing)
+                SkillNote = new DevelopNote(char.ToUpper(doing[0]) + doing.Substring(1), DevelopNoteKind.Doing);
+            if (_errand.Result is { } result)
+            {
+                _errand.Forget();
+                Finished(result, _errand.Problem);
+            }
+            return busy;
+        }
+    }
+
+    // Учёба закрыта: дальше — на следующей ступени
+    private bool Finished(string how, bool problem = false)
+    {
+        _schedule.Done();
+        (_last, _lastProblem, _learnedAny, _saving) = (how, problem, false, null);
+        return false;
+    }
+
+    // Почему к учителю пока не идём: учёба не закрывается, причина пройдёт — пойдём
+    private string? WhyStay(BrainContext c, IReadOnlyList<SkillTeacher> teachers)
+    {
+        var w = c.World;
+        if (stay?.Invoke(c) is { } no)
+            return no;
+        if (c.Now < _errand.RetryAt)
+            return $"учитель не отвечает, снова через {Math.Ceiling((_errand.RetryAt - c.Now).TotalMinutes):0} мин";
+        var map = LearnErrand.Here(w);
+        if (map != GameFiles.GameMaps.WorldId && !teachers.Any(t => t.Places.Any(p => p.Map == map)))
+            return "пойду к учителю, когда выйду из подземелья";
+        return w.Quests?.FirstOrDefault(q => q.SecondsLeft(c.Now) > 0) is { } timed
+            ? $"пойду к учителю после задания на время «{timed.Name}»" : null;
+    }
+
+    private bool Stay(BrainContext c, string why)
+    {
+        SkillNote = SkillWait(why);
+        c.Say("develop-stay", $"Скиллы: {why}", LogLevel.Info, 3600);
+        return false;
     }
 
     /// <summary>
     /// Какой скилл класса учить, по одному уровню: следующий уровень каждого скилла, кроме ограничений (<paramref name="limits"/>:
     /// не выше уровня, 0 — не учить), отказов сервера (<paramref name="refused"/>), выше наибольшего уровня, младше уровня перса и без
-    /// книги в сумке, не по статусу перса. Требований не знаем — не учим (вслепую по всему классу — одни отказы); невыученный, у которого 1-й уровень без
+    /// книги в сумке, не по статусу перса, без предыдущих скиллов. Требований не знаем — не учим (вслепую по всему классу — одни отказы); невыученный, у которого 1-й уровень без
     /// требования уровня перса, — не у учителя (врождённый, за задание): не учим. Из оставшихся — самый ранний по уровню перса, потом
     /// по духу и деньгам; на него не хватает — следующий, на который хватает; ни на что не хватает — копим на самый дешёвый. null —
     /// учить нечего. Деньги: после покупки должно остаться не меньше <paramref name="keepMoney"/> (на ремонт и банки: ремонт без денег
-    /// останавливает бота).
+    /// останавливает бота). У учителя (<paramref name="taught"/>: скиллы — только из его списка) первый уровень без требования — обычный скилл.
     /// </summary>
     public static SkillStep? NextSkill(IReadOnlyList<TeachSkill> skills, IReadOnlyList<Settings.SkillLimit> limits, WorldState w,
-        Func<int, int, SkillNeed?>? need, Func<int, bool> refused, int keepMoney = 0)
+        Func<int, int, SkillNeed?>? need, Func<int, bool> refused, int keepMoney = 0, bool taught = false)
+    {
+        var order = Ready(skills, limits, w, need, refused, taught);
+        if (order.FirstOrDefault(r => Lack(w, r.Need, keepMoney).Count == 0) is { Skill: not null } go)
+            return new SkillStep(go.Skill, go.Level, go.Need, null);
+        if (order.OrderBy(r => r.Need.Spirit ?? 0).ThenBy(r => r.Need.Money ?? 0).FirstOrDefault() is { Skill: not null } cheapest)
+            return new SkillStep(cheapest.Skill, cheapest.Level, cheapest.Need,
+                $"коплю на «{cheapest.Skill.Name}» ур. {cheapest.Level}: {string.Join(", ", Lack(w, cheapest.Need, keepMoney))}");
+        return null;
+    }
+
+    // Что сервер дал бы выучить, хватило бы духа и денег, — по порядку NextSkill
+    private static List<(TeachSkill Skill, int Level, SkillNeed Need)> Ready(IReadOnlyList<TeachSkill> skills, IReadOnlyList<Settings.SkillLimit> limits,
+        WorldState w, Func<int, int, SkillNeed?>? need, Func<int, bool> refused, bool taught)
     {
         var ready = new List<(TeachSkill Skill, int Level, SkillNeed Need)>();
         foreach (var skill in skills)
@@ -284,19 +391,13 @@ public sealed class DevelopBehavior : IBehavior, IMultiStepBehavior, IWatchingBe
                 continue;
             if (need?.Invoke(skill.Id, level) is not { } n || n.MaxLevel is { } max && level > max)
                 continue;
-            if (learned == 0 && n.Level is not > 0 || n.Level > w.Host.Level || n.Book is > 0 and var book && w.Inventory.All(i => i.Tid != (uint)book))
+            if (learned == 0 && (n.Level is null || n.Level <= 0 && !taught) || n.Level > w.Host.Level || n.Book is > 0 and var book && w.Inventory.All(i => i.Tid != (uint)book))
                 continue;
-            if (n.Status is { } status && w.Host.Status is { } has && !SkillNeed.StatusFits(status, has))
+            if (n.Status is { } status && w.Host.Status is { } has && !SkillNeed.StatusFits(status, has) || !n.PreviousKnown(w))
                 continue;
             ready.Add((skill, level, n));
         }
-        var order = ready.OrderBy(r => r.Need.Level ?? 0).ThenBy(r => r.Need.Spirit ?? 0).ThenBy(r => r.Need.Money ?? 0).ThenBy(r => r.Skill.Id).ToList();
-        if (order.FirstOrDefault(r => Lack(w, r.Need, keepMoney).Count == 0) is { Skill: not null } go)
-            return new SkillStep(go.Skill, go.Level, go.Need, null);
-        if (order.OrderBy(r => r.Need.Spirit ?? 0).ThenBy(r => r.Need.Money ?? 0).FirstOrDefault() is { Skill: not null } cheapest)
-            return new SkillStep(cheapest.Skill, cheapest.Level, cheapest.Need,
-                $"коплю на «{cheapest.Skill.Name}» ур. {cheapest.Level}: {string.Join(", ", Lack(w, cheapest.Need, keepMoney))}");
-        return null;
+        return ready.OrderBy(r => r.Need.Level ?? 0).ThenBy(r => r.Need.Spirit ?? 0).ThenBy(r => r.Need.Money ?? 0).ThenBy(r => r.Skill.Id).ToList();
     }
 
     /// <summary>
@@ -376,6 +477,7 @@ public sealed class DevelopBehavior : IBehavior, IMultiStepBehavior, IWatchingBe
 
     public void OnOutcome(BrainContext c, ActionOutcome outcome)
     {
+        _errand.OnOutcome(c, outcome);
         if (!ReferenceEquals(outcome.Action, _sent))
             return;
         _sent = null;
@@ -396,6 +498,7 @@ public sealed class DevelopBehavior : IBehavior, IMultiStepBehavior, IWatchingBe
                 }
                 break;
             case LearnSkillAction when _learn is { } step:
+                _learnedAny |= ok;
                 if (ok)
                     c.Log.Info($"Выучил «{step.Goal.Name}» до {step.Level}{Spent(step.Need)}");
                 else
@@ -410,7 +513,7 @@ public sealed class DevelopBehavior : IBehavior, IMultiStepBehavior, IWatchingBe
         }
     }
 
-    private static string Spent(SkillNeed? need)
+    internal static string Spent(SkillNeed? need)
         => string.Join(", ", new[] { ("дух", need?.Spirit), ("деньги", need?.Money) }.Where(p => p.Item2 > 0).Select(p => $"{p.Item1} −{p.Item2}"))
             is { Length: > 0 } text ? ": " + text : "";
 
@@ -426,6 +529,9 @@ public sealed class DevelopBehavior : IBehavior, IMultiStepBehavior, IWatchingBe
         }
         (_sent, _retryAt, _seen, _learn, _saving, _skillsAt, _offLevel, Status) = (null, DateTime.MinValue, null, null, null, DateTime.MinValue, null, null);
         (Note, SkillNote, _ticked) = (null, null, false);
+        (_last, _lastProblem, _learnedAny) = (null, false, false);
+        _schedule.Reset();
+        _errand.Reset();
         _refused.Clear();
     }
 }

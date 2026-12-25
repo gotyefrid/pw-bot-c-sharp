@@ -171,6 +171,23 @@ public sealed partial class ClientConnection
         }
     }
 
+    // Учителя скиллов на всех картах: справочник не меняется — читаем раз; пусто (игра грузится) — в другой раз
+    private List<SkillTeacher>? _teachers;
+
+    /// <summary>Учителя скиллов по справочнику игры и файлу мест клиента, на всех картах: к кому идти учиться.</summary>
+    public IReadOnlyList<SkillTeacher> Teachers(WorldState world)
+    {
+        var guide = Guide;
+        var shops = Catalog().Shops;
+        lock (_guideGate)
+        {
+            if (_teachers is null && world.Npcs.FirstOrDefault(n => n.Kind == NpcKind.Npc && n.Tid > 0)?.Tid is { } sample
+                && new TeacherReader(_game, _roots, _profile).All(guide, shops, sample) is { Count: > 0 } all)
+                _teachers = all;
+            return _teachers ?? [];
+        }
+    }
+
     // NPC основного мира с услугой изготовления: услуга → места; справочник не меняется — читаем раз на услугу
     private readonly Dictionary<int, List<ServiceNpc>> _makers = [];
 

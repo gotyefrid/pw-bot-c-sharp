@@ -151,6 +151,9 @@ public sealed class BrainContext
     /// <summary>Все скиллы класса (класс перса → скиллы) — из описаний скиллов клиента; null или пусто — не знаем: скиллы не учим.</summary>
     public Func<int, IReadOnlyList<Develop.TeachSkill>>? SkillsOfClass { get; init; }
 
+    /// <summary>Учителя скиллов на всех картах (<see cref="SkillTeacher"/>); null или пусто — не знаем: к учителю не идём.</summary>
+    public Func<WorldState, IReadOnlyList<SkillTeacher>>? Teachers { get; init; }
+
     /// <summary>Торговцы карты по файлу клиента (поход за банками, когда рядом нет); null — не знаем: ходим только к видимым.</summary>
     public Func<WorldState, IReadOnlyList<Vendor>>? Vendors { get; init; }
 

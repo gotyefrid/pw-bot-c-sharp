@@ -47,6 +47,8 @@ public sealed class DevelopSkillsTests
     public DevelopSkillsTests()
     {
         _settings.Develop.AutoSkills = true;
+        // Ступени учёбы — в LearnErrandTests; здесь учёба на каждом уровне
+        _settings.Develop.LearnEvery = 1;
         // Запас денег — в своих тестах; здесь не мешает
         _settings.Develop.KeepMoney = 0;
         _world.Skills.Add(new SkillInfo(Clarity, 1, 0, 0, 0, "Молитва о ясности"));
@@ -176,7 +178,7 @@ public sealed class DevelopSkillsTests
         Brain.UpdateSettings(saved);
         Tick(60);
         Assert.Empty(Calls);
-        Assert.Equal("Скиллы не учу: держат «Ограничения» — поднимите уровень у нужного скилла", Develop.SkillNote!.Text);
+        Assert.Equal("Скиллы: держат «Ограничения» — поднимите уровень у нужного скилла; следующая учёба на 31-м уровне", Develop.SkillNote!.Text);
 
         saved.Develop.SkillLimits.Single(l => l.Skill == Clarity).MaxLevel = 2;
         Brain.UpdateSettings(saved);
@@ -334,14 +336,14 @@ public sealed class DevelopSkillsTests
         Assert.Equal(["skills-open", "skills-open"], Calls);
     }
 
-    // Сервер учит только у учителя (1.3.6): окно «Умения» не открываем и не учим, причина — в окне
+    // Сервер учит только у учителя, а кто учит, не найдено: не учим, причина — в окне
     [Fact]
-    public void OnlyAtTeacher_NothingWithReason()
+    public void TeachersNotInProfile_NothingWithReason()
     {
-        _actions.Capabilities = Capabilities.All.Without(Capability.LearnAnywhere, "на этом сервере скиллы учат только у учителя");
+        _actions.Capabilities = Capabilities.All.Without(Capability.LearnAnywhere, "только у учителя").Without(Capability.LearnAtTeacher, "кто учит, не найдено");
         Tick(30);
         Assert.Empty(Calls);
-        Assert.Equal(new DevelopNote("Скиллы не учу: на этом сервере скиллы учат только у учителя", DevelopNoteKind.Problem), Develop.SkillNote);
+        Assert.Equal(new DevelopNote("Скиллы не учу: кто учит, не найдено", DevelopNoteKind.Problem), Develop.SkillNote);
     }
 
     [Fact]
@@ -359,7 +361,7 @@ public sealed class DevelopSkillsTests
         Tick(2);
         Assert.Equal(new DevelopNote("Скиллы: учу «Молитва о ясности» ур. 2", DevelopNoteKind.Doing), Develop.SkillNote);
         Tick(30);
-        Assert.Equal("Скиллы: всё, что можно сейчас, выучено — жду уровня, духа или книги", Develop.SkillNote!.Text);
+        Assert.Equal("Скиллы: всё доступное выучено; следующая учёба на 7-м уровне", Develop.SkillNote!.Text);
     }
 
     // Ограничения есть, но держат не они: 113 до 3 — с 10-го уровня персонажа
@@ -369,7 +371,7 @@ public sealed class DevelopSkillsTests
         _settings.Develop.SkillLimits.Add(new SkillLimit { Skill = Clarity, MaxLevel = 2 });
         Tick(30);
         Assert.Equal(2, _world.Skills[0].Level);
-        Assert.Equal("Скиллы: всё, что можно сейчас, выучено — жду уровня, духа или книги", Develop.SkillNote!.Text);
+        Assert.Equal("Скиллы: всё доступное выучено; следующая учёба на 7-м уровне", Develop.SkillNote!.Text);
     }
 
     // Список скиллов класса не прочитан (другой класс в подделке) — не учим, причина в окне

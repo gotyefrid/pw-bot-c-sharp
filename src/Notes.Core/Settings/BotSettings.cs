@@ -985,6 +985,11 @@ public sealed class DevelopSettings : SettingsPart
     /// <summary>Учить скиллы класса самому: всё, что можно выучить сейчас, кроме ограничений <see cref="SkillLimits"/>.</summary>
     public bool AutoSkills { get => _autoSkills; set => Set(ref _autoSkills, value); }
 
+    public const int MaxLearnEvery = 50;
+    private int _learnEvery = 5;
+    /// <summary>Учить скиллы, когда уровень персонажа кратен этому числу (5 → 5, 10, 15…): <see cref="Brain.LearnSchedule"/>.</summary>
+    public int LearnEvery { get => _learnEvery; set => Set(ref _learnEvery, Math.Max(1, Math.Min(MaxLearnEvery, value))); }
+
     private List<SkillLimit> _skillLimits = [];
     /// <summary>Исключения из «учить всё»: скилл не выше уровня (0 — не учить вовсе).</summary>
     public List<SkillLimit> SkillLimits { get => _skillLimits; set => Set(ref _skillLimits, value); }
