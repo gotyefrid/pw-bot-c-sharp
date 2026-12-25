@@ -424,6 +424,9 @@ public sealed partial class QuestBehavior
             var kept = gives && (CanFail(id) || CanFail(part))
                        && _journalItems.TryGetValue(id, out var had) && had > 0 && ItemsHave(c, part) >= had;
             var lost = LostPaid(id);
+            // Платное без сдачи NPC: пока ждём JournalGone, окно могут закрыть — второй раз не платим. Дальше отметку сменит итог
+            if (first && _queueLinks.Contains(id) && queue.Asked(me, id) is null && Card(id) is { CanRedo: true, NoTurnIn: true } && (Costs(id) || Costs(part)))
+                queue.MarkAsked(me, id, done: false);
             if (now - since < JournalGone && !(gives && !kept && (quests.Count > 0 || first && was.All(q => q.Id == id || q.Id == part))))
                 continue;
             _journalSeen.Remove(id);

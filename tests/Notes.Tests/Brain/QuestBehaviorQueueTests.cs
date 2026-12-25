@@ -734,6 +734,65 @@ public class QuestBehaviorQueueTests
         Assert.Equal(1, Trips);
     }
 
+    // Платное повторяемое без сдачи NPC пропало из журнала, окно перезапустили до или после JournalGone, игра даёт его снова — платим
+    // один раз
+    [Theory]
+    [InlineData(1, true, 36000)]
+    [InlineData(10, true, 36000)]
+    [InlineData(29, true, 36000)]
+    [InlineData(32, true, 36000)]
+    [InlineData(10, false, 36000)]
+    [InlineData(1, true, 0)]
+    [InlineData(29, true, 0)]
+    public void Paid_self_completing_quest_is_paid_once(int seconds, bool restart, int limit)
+    {
+        TakeFee(limit);
+        _world.Quests = [];
+        for (var i = 0; i < seconds; i++)
+            Tick(1);
+        if (restart)
+            Restart();
+        else
+            _brain = null;
+        for (var i = 0; i < 60; i++)
+            Tick(1);
+
+        Assert.Equal(1, Taken);
+    }
+
+    // Журнал лишь мигнул (перезаход) — задание снова в нём, отметки нет
+    [Fact]
+    public void Paid_self_completing_quest_back_in_journal_leaves_no_mark()
+    {
+        var q = TakeFee(36000);
+        _world.Quests = [];
+        Tick(1);
+        Assert.False(_queue.Asked(_world.Name, 80));
+        _world.Quests = [q];
+        Tick(1);
+
+        Assert.Empty(_queue.State.Asked);
+        Assert.DoesNotContain(_queue.Stuck.Values, s => s.Why.Contains("засчиталось ли"));
+    }
+
+    // «Убить» за взнос, засчитывается само; взято и лежит в журнале
+    private QuestInfo TakeFee(int limit)
+    {
+        var q = new QuestInfo(80, "Взнос", 0, QuestGoals.Kill, 0, [new QuestTarget(500, 1, 0)], []) { GiverNpc = Elder, TimeLimit = limit };
+        _cards[80] = new QuestCard(q) { ByNpc = false, CanRedo = true, RecordsDone = true, WaitSeconds = 0, NeedMoney = 5000, Category = new QuestCategory(103, "Основные") };
+        _world.Money = 100000;
+        _world.QuestsDone = [];
+        AddNpc(0x801000FD, Elder, "Старейшина", 2);
+        Add(80);
+        for (var i = 0; i < 20 && Taken == 0; i++)
+            Tick();
+        Assert.Equal(1, Taken);
+        _world.Quests = [q];
+        for (var i = 0; i < 3; i++)
+            Tick();
+        return q;
+    }
+
     // Просьба ушла, «Стоп» до ответа, NPC не дал: взятое было бы в журнале — просим снова
     [Fact]
     public void Paid_quest_stopped_in_deal_and_not_given_is_asked_again()
