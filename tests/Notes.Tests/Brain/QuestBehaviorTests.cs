@@ -54,6 +54,7 @@ public class QuestBehaviorTests
     private MineSources _mines = MineSources.Empty;
     private List<TeleportMaster>? _masters;
     private string? _stopped;
+    private readonly List<string> _alerts = [];
     private IBotRunner? _brain;
     private FakeDriver? _driver;
 
@@ -87,7 +88,7 @@ public class QuestBehaviorTests
                     Masters = _masters is null ? null : _ => _masters,
                     Orders = _orders,
                     Hints = _hints,
-                }, land: _land);
+                }, land: _land, alert: _alerts.Add);
             _brain.StopRequested += reason => _stopped = reason;
             return _brain;
         }
@@ -118,6 +119,43 @@ public class QuestBehaviorTests
         Tick();
 
         Assert.True(_requests.Quests);
+    }
+
+    // Предмет с моба падает не каждый раз: 200 убийств впустую — бьём дальше, не откладываем, не встаём и не пишем в Telegram; на 201-м
+    // выпал — идём сдавать
+    [Fact]
+    public void ItemNotDropping200Kills_KeepsKilling_ThenTurnsIn()
+    {
+        const uint wand = 11531;
+        _points[(int)Moth] = [new Position(0, 0, 0)];
+        AddNpc(0x80103F91, Elder, "Старейшина", 2);
+        _world.AvailableQuests = [];
+        _world.Quests = [new QuestInfo(1204, "Мотыльки", 0, QuestGoals.Kill, Elder, [new QuestTarget(Moth, 0, 0) { DropItem = wand, DropNeed = 1 }], [])];
+        _world.QuestItems = [];
+        _settings.Loot.Enabled = false;
+
+        for (uint k = 0; k <= 200; k++)
+        {
+            var mob = AddMob(0x80200100 + k, Moth, "Мотылёк", 10);
+            for (var i = 0; i < 4; i++)
+                Tick(2);
+            Assert.Contains($"select {mob.Wid:X}", _actions.Calls);
+            _world.TargetWid = mob.Wid;
+            _world.Replace(mob, m => m with { State = NpcState.Dead });
+            if (k == 200)
+                _world.QuestItems = [new InventoryItem(0, (int)wand, 0, 1, null, null)];
+            Tick();
+            _world.TargetWid = 0;
+            _world.Npcs.RemoveAll(n => n.Wid == mob.Wid);
+        }
+        Assert.DoesNotContain("return-task 1204", _actions.Calls);
+        for (var i = 0; i < 4; i++)
+            Tick();
+
+        Assert.Contains("return-task 1204", _actions.Calls);
+        Assert.Null(_stopped);
+        Assert.Empty(_alerts);
+        Assert.DoesNotContain(_log, e => e.Message.Contains("откладыва"));
     }
 
     [Fact]

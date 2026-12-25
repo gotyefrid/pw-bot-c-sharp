@@ -205,8 +205,8 @@ public sealed class TeamBoard
 
     private readonly Dictionary<string, Run> _runs = [];
 
-    /// <summary>Счётчики шага «выполнить» у «нужных» не меняются столько — группа откладывает задание на <see cref="DeferFor"/>;
-    /// второй раз на нём за запуск группы — стоп группы.</summary>
+    /// <summary>Копаем ресурс задания, а счётчики «нужных» не меняются столько — группа откладывает задание на <see cref="DeferFor"/>;
+    /// второй раз на нём за запуск группы — стоп группы. К мобам не относится: предмет с моба падает не каждый раз.</summary>
     public static readonly TimeSpan StallLimit = TimeSpan.FromMinutes(10);
 
     public static readonly TimeSpan DeferFor = TimeSpan.FromMinutes(5);
@@ -430,11 +430,12 @@ public sealed class TeamBoard
             return _deferred.TryGetValue(group, out var deferred) ? deferred.Values.Where(d => now < d.Until).ToList() : [];
     }
 
-    // Прошлый шаг группы — «выполнить» в работе, а счётчики «нужных» стоят StallLimit: первый раз — отложить задание у всей группы
+    // Прошлый шаг группы — копать ресурс (мобов в цели нет), а счётчики «нужных» стоят StallLimit: первый раз — отложить задание у всей группы
     // на DeferFor (шаг снят), второй раз за запуск — причина стопа группы (с очередью — строка застряла: TakeStalled); иначе null
     private string? Stall(string group, DateTime now, bool queued)
     {
-        if (!_tasks.TryGetValue(group, out var task) || task is not { Phase: TeamPhase.Work, Step.Kind: QuestStepKind.Do } || now - task.Asked > Fresh)
+        if (!_tasks.TryGetValue(group, out var task) || task is not { Phase: TeamPhase.Work, Step.Kind: QuestStepKind.Do, Candidate.Targets.Count: 0 }
+            || now - task.Asked > Fresh)
         {
             _flat.Remove(group);
             return null;
@@ -508,7 +509,7 @@ public sealed class TeamBoard
             return _stuck.TryGetValue(group, out var stuck) && stuck.Fired && now - stuck.Asked <= Fresh ? stuck.Why : null;
     }
 
-    /// <summary>Остановить группу сразу с причиной (сработал предохранитель участника): остальные увидят <see cref="Stopping"/>.</summary>
+    /// <summary>Остановить группу сразу с причиной (решил участник: очередь кончилась): остальные увидят <see cref="Stopping"/>.</summary>
     public void Stop(string group, string why, DateTime now)
     {
         lock (_lock)

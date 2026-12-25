@@ -958,71 +958,84 @@ public partial class QuestBehaviorTeamTests
         Assert.Contains(alpha.Actions.Calls, c => c.StartsWith("drive"));
     }
 
-    // Предохранитель: 5 моих убитых подряд, а счётчик стоит — мне не засчитывается; решение владельца: стоп всей группы и Telegram
-    [Fact]
-    public void FiveKillsNotCounted_WholeGroupStops()
+    // Предмет с моба падает не каждый раз: 200 убийств впустую (больше 25 мин) — группа бьёт дальше, не откладывает, не встаёт и не пишет в
+    // Telegram; Бета свой предмет уже подобрал и помогает. На 201-м выпал и Альфе — идут сдавать. С очередью и без
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ItemNotDropping200Kills_GroupKeepsKilling_ThenTurnsIn(bool queued)
     {
+        const uint wand = 11531;
+        var quest = new QuestInfo(1204, "Мотыльки", 0, QuestGoals.Kill, Elder, [new QuestTarget(Moth, 0, 0) { DropItem = wand, DropNeed = 1 }], []);
+        _cardOf = id => id == quest.Id ? new QuestCard(quest) { Teamwork = true } : null;
+        var queue = queued ? GroupQueue(quest.Id) : null;
         var alpha = Add("Альфа", 0x100, Spot, setup: s => s.Loot.Enabled = false);
-        var beta = Add("Бета", 0x200, Spot);
+        var beta = Add("Бета", 0x200, Spot, setup: s => s.Loot.Enabled = false);
+        foreach (var m in _members)
+            (m.World.Quests, m.World.QuestItems) = ([quest], []);
         for (var i = 0; i < 3; i++)
             Round();
+        void Drop(Member m) => m.World.QuestItems = [new InventoryItem(0, (int)wand, 0, 1, null, null)];
+        Drop(beta);
 
-        for (uint k = 0; k < 5; k++)
+        var start = alpha.World.Time;
+        for (uint k = 0; k <= 200; k++)
         {
             var mob = Mob(0x80200100 + k, new Position(55, 0, 0));
-            alpha.World.Npcs.Add(mob);
+            foreach (var m in _members)
+                m.World.Npcs.Add(mob);
+            for (var i = 0; i < 4; i++)
+                Round(2);
+            foreach (var m in _members)
+                Assert.True(m.Selected(mob.Wid), $"{m.World.Name}: убийство {k + 1}");
+            foreach (var m in _members)
+                m.World.Replace(mob, n => n with { State = NpcState.Dead });
+            if (k == 200)
+                Drop(alpha);
             Round();
-            Round();
-            Assert.True(alpha.Selected(mob.Wid));
-            alpha.World.Replace(mob, m => m with { State = NpcState.Dead });
-            Round();
-        }
-        // Зачёт приходит позже смерти — стоп только через 5 с без роста
-        Round();
-        Assert.Null(_team.Stopped("1"));
-        for (var i = 0; i < 6; i++)
-            Round(1);
-
-        Assert.Contains(alpha.Log, e => e.Message == "Группа 1: «Мотыльки»: 5 моих убийств «Мотылёк» подряд не засчитаны (3/10) — задание мне не засчитывается, без меня группа не сдаёт");
-        foreach (var m in new[] { alpha, beta })
-            Assert.Contains(m.Log, e => e.Message.Contains("без меня группа не сдаёт") && e.Message.Contains("бот остановлен"));
-        Assert.Contains("не засчитывается", _team.Stopped("1"));
-    }
-
-    // Счётчик растёт — убийства засчитаны, предохранитель молчит
-    [Fact]
-    public void KillsCounted_NoStop()
-    {
-        var alpha = Add("Альфа", 0x100, Spot, setup: s => s.Loot.Enabled = false);
-        Add("Бета", 0x200, Spot);
-        for (var i = 0; i < 3; i++)
-            Round();
-
-        for (uint k = 0; k < 6; k++)
-        {
-            var mob = Mob(0x80200100 + k, new Position(55, 0, 0));
-            alpha.World.Npcs.Add(mob);
-            Round();
-            Round();
-            alpha.World.Replace(mob, m => m with { State = NpcState.Dead });
-            alpha.World.Quests = [KillMoths(done: 4 + (int)k)];
-            Round();
+            foreach (var m in _members)
+                m.World.Npcs.RemoveAll(n => n.Wid == mob.Wid);
         }
 
+        Assert.True(alpha.World.Time - start > TeamBoard.StallLimit + TeamBoard.DeferFor + TeamBoard.StallLimit);
         Assert.Null(_team.Stopped("1"));
+        Assert.Empty(_alerts);
+        Assert.DoesNotContain(_members.SelectMany(m => m.Log), e => e.Message.Contains("откладыва") || e.Message.Contains("застряло"));
+        Assert.True(queue is null || queue.Stuck.Count == 0);
+
+        for (var i = 0; i < 4; i++)
+            Round();
+        Assert.Equal(QuestStepKind.TurnIn, _team.Current("1")!.Step.Kind);
+        for (var i = 0; i < 12; i++)
+            Round();
+        Assert.All(_members, m => Assert.Contains("return-task 1204", m.Actions.Calls));
     }
 
-    // Счётчики стоят 10 мин — решает табло: задание откладывает вся группа на 5 мин (ни у кого его нет в шаге); второй раз — стоп
-    [Fact]
-    public void NoProgress10Min_WholeGroupDefers_ThenGroupStops()
+    // «Травы», мест два, кустов нет: ходят между ними
+    private (Member Alpha, Member Beta) NoHerbs()
     {
-        var alpha = Add("Альфа", 0x100, Spot);
-        var beta = Add("Бета", 0x200, Spot);
+        const uint herb = 3098, bush = 3605;
+        var herbs = new QuestInfo(500, "Травы", 0, QuestGoals.Collect, Elder, [], [new QuestTarget(herb, 5, null)]);
+        _cardOf = id => id == 500 ? new QuestCard(herbs) : null;
+        _mines = new MineSources(new Dictionary<uint, List<uint>> { [herb] = [bush] }, new Dictionary<int, List<uint>>());
+        _morePlaces[(int)bush] = [Spot, new Position(250, 0, 0)];
+        var (alpha, beta) = (Add("Альфа", 0x100, Spot), Add("Бета", 0x200, Spot));
+        foreach (var m in _members)
+            (m.World.Quests, m.World.QuestItems) = ([herbs], []);
+        return (alpha, beta);
+    }
+
+    // Копаем ресурс (он предмет даёт всегда), а счётчики стоят 10 мин — решает табло: задание откладывает вся группа на 5 мин (ни у кого его
+    // нет в шаге); второй раз — стоп
+    [Fact]
+    public void NoDigging10Min_WholeGroupDefers_ThenGroupStops()
+    {
+        var (alpha, beta) = NoHerbs();
         for (var i = 0; i < 3; i++)
             Round();
         Assert.Equal(TeamPhase.Work, _team.Current("1")!.Phase);
 
-        const string Deferred = "Группа 1: «Мотыльки» — у группы счётчик не растёт 10 мин, группа откладывает его на 5 мин";
+        const string Deferred = "Группа 1: «Травы» — у группы счётчик не растёт 10 мин, группа откладывает его на 5 мин";
         for (var i = 0; i < 125 && !alpha.Log.Any(e => e.Message == Deferred); i++)
             Round(5);
         Round();
@@ -1035,64 +1048,13 @@ public partial class QuestBehaviorTeamTests
         for (var i = 0; i < 50 && alpha.World.Time - deferredAt < TimeSpan.FromMinutes(4.5); i++)
         {
             Round(5);
-            Assert.NotEqual(1204, _team.Current("1")?.Step.Quest);
+            Assert.NotEqual(500, _team.Current("1")?.Step.Quest);
         }
 
         for (var i = 0; i < 200 && _team.Stopped("1") is null; i++)
             Round(5);
-        Assert.Contains("«Мотыльки»: счётчик снова не растёт 10 мин", _team.Stopped("1"));
+        Assert.Contains("«Травы»: счётчик снова не растёт 10 мин", _team.Stopped("1"));
         Assert.True(alpha.World.Time - deferredAt < TimeSpan.FromMinutes(17));
-    }
-
-    // Пачка под ударом по площади: 5 моих мобов умерли раньше, чем пришёл зачёт, — стопа нет
-    [Fact]
-    public void FiveDeathsBeforeCredit_NoStop()
-    {
-        var alpha = Add("Альфа", 0x100, Spot, setup: s => s.Loot.Enabled = false);
-        Add("Бета", 0x200, Spot);
-        for (var i = 0; i < 3; i++)
-            Round();
-
-        for (uint k = 0; k < 5; k++)
-        {
-            var mob = Mob(0x80200100 + k, new Position(55, 0, 0));
-            alpha.World.Npcs.Add(mob);
-            Round();
-            Round();
-            alpha.World.Replace(mob, m => m with { State = NpcState.Dead });
-            Round();
-        }
-        alpha.World.Quests = [KillMoths(done: 8)];
-        for (var i = 0; i < 8; i++)
-            Round(1);
-
-        Assert.Null(_team.Stopped("1"));
-    }
-
-    // Задание «лично»: моба держал в цели свой — убийство засчитано ему, в мой счёт не идёт
-    [Fact]
-    public void PersonalQuest_MobHeldByMate_NotCounted()
-    {
-        _personal = true;
-        var alpha = Add("Альфа", 0x100, Spot, setup: s => s.Loot.Enabled = false);
-        var beta = Add("Бета", 0x200, Spot);
-        for (var i = 0; i < 3; i++)
-            Round();
-
-        for (uint k = 0; k < 5; k++)
-        {
-            var mob = Mob(0x80200100 + k, new Position(55, 0, 0));
-            alpha.World.Npcs.Add(mob);
-            beta.World.TargetWid = mob.Wid;
-            Round();
-            Round();
-            alpha.World.Replace(mob, m => m with { State = NpcState.Dead });
-            Round();
-        }
-        for (var i = 0; i < 8; i++)
-            Round(1);
-
-        Assert.Null(_team.Stopped("1"));
     }
 
     [Fact]
@@ -1429,23 +1391,22 @@ public partial class QuestBehaviorTeamTests
         Assert.Empty(_alerts);
     }
 
-    // Счётчики у группы встали второй раз — строка застряла, а не стоп группы
+    // Копка: счётчики у группы встали второй раз — строка застряла, а не стоп группы
     [Fact]
     public void Queue_Group_NoProgressTwice_RowStuck_NotGroupStop()
     {
-        var queue = GroupQueue(1204);
-        var alpha = Add("Альфа", 0x100, Spot);
-        Add("Бета", 0x200, Spot);
+        var queue = GroupQueue(500);
+        var (alpha, _) = NoHerbs();
         for (var i = 0; i < 3; i++)
             Round();
 
-        for (var i = 0; i < 400 && !queue.IsStuck(1204, alpha.World.Time); i++)
+        for (var i = 0; i < 400 && !queue.IsStuck(500, alpha.World.Time); i++)
             Round(5);
 
-        Assert.True(queue.IsStuck(1204, alpha.World.Time));
-        Assert.Equal(1, queue.Stuck[1204].Tries);
+        Assert.True(queue.IsStuck(500, alpha.World.Time));
+        Assert.Equal(1, queue.Stuck[500].Tries);
         Assert.Null(_team.Stopped("1"));
-        Assert.Contains(_members.SelectMany(m => m.Log), e => e.Message.StartsWith("Очередь: «Мотыльки» застряло — у группы счётчик снова не растёт 10 мин"));
+        Assert.Contains(_members.SelectMany(m => m.Log), e => e.Message.StartsWith("Очередь: «Травы» застряло — у группы счётчик снова не растёт 10 мин"));
     }
 
     // Очередь группы кончилась, галка группы стоит: каждый кладёт свой сбор, первый дождавшийся собирает общую — группа идёт дальше

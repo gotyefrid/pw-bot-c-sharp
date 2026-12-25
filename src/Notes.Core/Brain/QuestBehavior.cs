@@ -331,16 +331,6 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     private readonly Dictionary<(int Quest, uint Tid), string> _credit = [];
     private readonly Dictionary<uint, DateTime> _struck = [];
     private static readonly TimeSpan StruckMemory = TimeSpan.FromSeconds(10);
-    // Предохранитель группы: моих убийств цели подряд без роста счётчика — столько, и задание мне не засчитывается: группа встаёт.
-    // «Без роста» — CreditWait с последней такой смерти: зачёт приходит позже смерти (пачка под ударом по площади)
-    private const int UncreditedKills = 5;
-    private static readonly TimeSpan CreditWait = TimeSpan.FromSeconds(5);
-    // Мои убитые (бил, лежит мёртвым), уже посчитанные для UncreditedKills
-    private readonly HashSet<uint> _deaths = [];
-    // Моих убийств подряд без роста счётчика и когда последнее — по заданию и мобу цели
-    private readonly Dictionary<(int Quest, uint Tid), (int Kills, DateTime Last)> _uncredited = [];
-    // Мобы, которых свой держал в цели или которые били своего (за StruckMemory): засчитаться могли ему — в UncreditedKills не идут
-    private readonly Dictionary<uint, DateTime> _mateHeld = [];
     // Окно на месте задания, которое уже видели (текст и варианты): каждое — один раз
     private string? _seenWindow;
 
@@ -429,8 +419,6 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         if (task is not null)
         {
             Credit(c, quests, task.Group);
-            if (c.StopReason is not null)
-                return true;
             step = Mine(c, plan, task);
             _report = BuildReport(c, plan, step);
             // Не мой шаг (сделал, помогаю, не могу) или сбор перед боем — к месту шага (телепорт, если выгоднее, решает автопуть), там
@@ -1508,14 +1496,6 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         }
     }
 
-    // Предохранитель сработал: стоп всей группы с причиной (табло остановит и остальных) и Telegram
-    private void StopAll(BrainContext c, string group, string why)
-    {
-        c.Log.Warning($"Группа {group}: {why}");
-        _team!.Stop(group, why, c.Now);
-        StopGroup(c, group, why);
-    }
-
     // Стоп всей группы: в Telegram — один раз (не каждый участник)
     private void StopGroup(BrainContext c, string group, string stop)
     {
@@ -1722,7 +1702,6 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
                 var now = Progress(w, mob);
                 if (_credit.TryGetValue((quest.Id, mob.Tid), out var was) && was != now)
                 {
-                    _uncredited.Remove((quest.Id, mob.Tid));
                     var killed = _struck.Keys.Where(wid => w.Npcs.FirstOrDefault(n => n.Wid == wid) is not { IsDead: false }).ToList();
                     foreach (var wid in killed)
                         _struck.Remove(wid);
@@ -1731,32 +1710,6 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
                 }
                 _credit[(quest.Id, mob.Tid)] = now;
             }
-
-        // Свой держал в цели или его били: убийство могло засчитаться ему (задание «лично»)
-        var mates = _mates.Select(m => m.Wid).Where(wid => wid != 0).ToHashSet();
-        foreach (var wid in _mates.Select(m => m.Target).Where(t => t != 0).Concat(w.Mobs.Where(m => mates.Contains(m.TargetWid)).Select(m => m.Wid)))
-            _mateHeld[wid] = c.Now;
-        foreach (var old in _mateHeld.Where(h => c.Now - h.Value > StruckMemory).Select(h => h.Key).ToList())
-            _mateHeld.Remove(old);
-
-        // Мои убитые — по разу (ожил с тем же WID — снова свой); счётчик его цели не вырос UncreditedKills раз подряд и CreditWait после
-        // последнего — мне не засчитывается: группа встаёт и зовёт владельца, без меня не сдаёт (решение владельца)
-        _deaths.RemoveWhere(wid => w.Npcs.FirstOrDefault(n => n.Wid == wid) is not { IsDead: true });
-        foreach (var dead in w.Npcs.Where(n => n.IsDead && _struck.ContainsKey(n.Wid) && !_mateHeld.ContainsKey(n.Wid) && _deaths.Add(n.Wid)).ToList())
-            foreach (var quest in quests.Where(q => q.Goal == QuestGoals.Kill))
-                foreach (var mob in quest.Monsters.Where(m => m.Tid == (uint)dead.Tid && !Enough(w, quest, m)))
-                {
-                    var key = (quest.Id, mob.Tid);
-                    _uncredited[key] = ((_uncredited.TryGetValue(key, out var was) ? was.Kills : 0) + 1, c.Now);
-                }
-        foreach (var quest in quests.Where(q => q.Goal == QuestGoals.Kill))
-            foreach (var mob in quest.Monsters)
-                if (_uncredited.TryGetValue((quest.Id, mob.Tid), out var miss) && miss.Kills >= UncreditedKills && c.Now - miss.Last >= CreditWait)
-                {
-                    StopAll(c, group, $"{QuestPlanner.Title(quest)}: {miss.Kills} моих убийств «{MobName(w, mob.Tid)}» подряд не засчитаны ({Progress(w, mob)}) — "
-                                      + "задание мне не засчитывается, без меня группа не сдаёт");
-                    return;
-                }
     }
 
     // Задания «Доступных», которые игра разрешает взять сейчас (её же проверка, что у окна), не из «не брать». Проверка не вышла
@@ -2423,9 +2376,6 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         _credit.Clear();
         _struck.Clear();
         (_progressLine, _teamStepWas) = (null, null);
-        _deaths.Clear();
-        _uncredited.Clear();
-        _mateHeld.Clear();
         _leadWait = null;
         _seenWindow = null;
         _skip.Clear();

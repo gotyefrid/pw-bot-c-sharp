@@ -380,13 +380,13 @@ public class TeamBoardTests
         Assert.Equal((T0, TeamPhase.Work, 2), (kept.Since, kept.Phase, kept.Queue));
     }
 
-    // Очередь: счётчики встали второй раз — не стоп группы, а строка застряла (отдаётся один раз)
+    // Очередь, копка: счётчики встали второй раз — не стоп группы, а строка застряла (отдаётся один раз)
     [Fact]
     public void Queue_StallTwice_RowStuck_NotGroupStop()
     {
         var board = new TeamBoard();
-        QuestFacts[] Members() => [M("Альфа", [Q(Do, 1, row: 0) with { Progress = "Волк 1/5" }], journal: [1], pos: Spot),
-            M("Бета", [Q(Do, 1, row: 0) with { Progress = "Волк 2/5" }], journal: [1], pos: Spot)];
+        QuestFacts[] Members() => [M("Альфа", [Q(Do, 1, row: 0) with { Targets = [], Progress = "собрано 1/5" }], journal: [1], pos: Spot),
+            M("Бета", [Q(Do, 1, row: 0) with { Targets = [], Progress = "собрано 2/5" }], journal: [1], pos: Spot)];
         var at = T0;
         // Первый раз — отложено на 5 мин, после срока — снова шаг и снова стоит
         for (; at < T0 + TeamBoard.StallLimit + TeamBoard.DeferFor + TeamBoard.StallLimit + TimeSpan.FromSeconds(10); at = at.AddSeconds(1))
@@ -407,8 +407,8 @@ public class TeamBoardTests
         var board = new TeamBoard();
         for (var at = T0; at <= T0 + TeamBoard.StallLimit + TimeSpan.FromSeconds(5); at = at.AddSeconds(1))
         {
-            QuestFacts[] members = [M("Альфа", [Q(Do, 1, row: 0) with { Progress = "собрано 1/5" }], journal: [1], pos: Spot),
-                M("Бета", [Q(Do, 1, row: 0) with { Progress = "собрано 2/5" }], journal: [1], pos: Spot) with { Guarded = guarded }];
+            QuestFacts[] members = [M("Альфа", [Q(Do, 1, row: 0) with { Targets = [], Progress = "собрано 1/5" }], journal: [1], pos: Spot),
+                M("Бета", [Q(Do, 1, row: 0) with { Targets = [], Progress = "собрано 2/5" }], journal: [1], pos: Spot) with { Guarded = guarded }];
             foreach (var m in members)
                 board.Publish(m);
             board.Step("1", members, Gather, at, queue: 1);
