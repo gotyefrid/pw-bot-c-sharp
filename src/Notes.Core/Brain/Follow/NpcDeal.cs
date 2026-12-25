@@ -98,7 +98,7 @@ public sealed class NpcDeal
     public static NpcDeal LearnSkill(int npcTid, int skill, int levelBefore, string what)
         => new(npcTid, skill, what,
             () => new NpcLearnSkillAction(skill),
-            w => (w.Skill(skill)?.Level ?? 0) > levelBefore,
+            w => (w.LearnedSkill(skill)?.Level ?? 0) > levelBefore,
             levelBefore == 0 ? $"Выучил скилл {skill}" : $"Поднял скилл {skill} до ур. {levelBefore + 1}",
             $"учит скилл {skill}");
 
@@ -110,6 +110,9 @@ public sealed class NpcDeal
 
     /// <summary>Чего NPC не сделал в последний отказ: «NPC не принял задание 823».</summary>
     public string LastRefusal => $"NPC не {_refused}";
+
+    /// <summary>Не вышло, потому что NPC не ответил на «привет» (окно не открылось), а не отказал: лаг, можно пробовать снова.</summary>
+    public bool Silent { get; private set; }
 
     /// <summary>Почему не вышло (<see cref="DealStep.Failed"/>).</summary>
     public string? Failed { get; private set; }
@@ -132,7 +135,8 @@ public sealed class NpcDeal
                     return DealStep.Going;
                 if (open == false)
                 {
-                    if (++_hellos >= HelloTries)
+                    Silent = ++_hellos >= HelloTries;
+                    if (Silent)
                         return Fail($"окно NPC не открылось ({HelloTries} раза)");
                     c.Log.Warning($"{What}: окно NPC не открылось — «привет» ещё раз");
                     // В полёте игра могла встать, не долетев: дальше разговора — подлетим сами
@@ -228,6 +232,12 @@ public sealed class NpcDeal
     // Не ушла (прошлая просьба ещё ждёт итога) — на следующем ходу
     private DealStep Ask(BrainContext c)
     {
+        // Ответ на прошлую просьбу опоздал и пришёл, пока здоровались снова: второй раз не просить (скилл поднялся бы ещё на уровень)
+        if (_tries > 0 && _ask.Done(c.World))
+        {
+            _stage = Stage.Deal;
+            return DealStep.Going;
+        }
         (_stage, _at) = (c.Send(_ask.Request()) is SubmitStatus.Busy or SubmitStatus.AlreadyPending ? Stage.Ask : Stage.Deal, c.Now);
         return DealStep.Going;
     }
