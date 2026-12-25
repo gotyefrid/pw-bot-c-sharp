@@ -127,6 +127,8 @@
         </DockPanel>
         <Button Grid.Column="1" Style="{StaticResource ButtonBase}" Content="Добавить" Margin="6,0,0,0"
                 Command="{Binding Add}" ToolTip="Добавить выбранный скилл с этим наибольшим уровнем" />
+        <Button Grid.Row="1" Style="{StaticResource ButtonBase}" Content="Удалить все" Margin="0,6,0,0" HorizontalAlignment="Right"
+                Command="{Binding RemoveAll}" ToolTip="Удалить все строки, в том числе скрытые поиском: бот снова сможет учить все скиллы" />
         <Button Grid.Row="1" Grid.Column="1" Style="{StaticResource ButtonBase}" Content="Добавить все" Margin="6,6,0,0"
                 Command="{Binding AddAll}" ToolTip="{Binding AddAllHint}" ToolTipService.ShowOnDisabled="True" />
       </Grid>

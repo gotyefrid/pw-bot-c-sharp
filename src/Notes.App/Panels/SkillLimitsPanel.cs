@@ -37,6 +37,7 @@ public sealed class SkillLimitsPanel : ObservableObject
         (_settings, _edited, _world, _classSkills, _image) = (settings, edited, world, classSkills, image);
         Add = new RelayCommand(AddPicked, () => Picked is not null);
         AddAll = new RelayCommand(AddMissing, () => Missing is null);
+        RemoveAll = new RelayCommand(ClearLimits, () => _settings().Develop.SkillLimits.Count > 0);
         CollectionViewSource.GetDefaultView(Rows).Filter = row => Matches(((Row)row).Name);
         Remove = new RelayCommand<Row>(row =>
         {
@@ -80,7 +81,11 @@ public sealed class SkillLimitsPanel : ObservableObject
     public ObservableCollection<PickOption> Choices { get; } = new();
     public ICommand Add { get; }
     public ICommand AddAll { get; }
+    public ICommand RemoveAll { get; }
     public ICommand Remove { get; }
+
+    /// <summary>Вопрос перед «Удалить все» — поверх окна таблицы, а не главного: ставит тот, кто открыл окно.</summary>
+    public IDialogs? Dialogs { get; set; }
 
     /// <summary>ID выбранного скилла (<see cref="PickOption.Name"/>).</summary>
     public string? Picked
@@ -177,6 +182,18 @@ public sealed class SkillLimitsPanel : ObservableObject
             return;
         var limits = _settings().Develop.SkillLimits;
         limits.AddRange(DevelopBehavior.MissingLimits(_skills, limits, w));
+        Changed();
+    }
+
+    private void ClearLimits()
+    {
+        var limits = _settings().Develop.SkillLimits;
+        if (Dialogs?.AskYesNo($"Удалить все ограничения (строк: {limits.Count})?\n\nБот снова сможет учить все скиллы. Вернуть выставленные пределы не получится.") != true)
+            return;
+        // Пока спрашивали, в клиент мог войти другой персонаж: удаляли не его строки
+        if (!ReferenceEquals(limits, _settings().Develop.SkillLimits))
+            return;
+        limits.Clear();
         Changed();
     }
 
