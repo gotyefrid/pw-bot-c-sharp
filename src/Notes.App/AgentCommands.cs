@@ -155,8 +155,10 @@ internal sealed class AgentCommands(ControlCommands owner, bool enabled)
         string? why = null;
         // Уже в журнале — «можно ли взять» не спрашивать (игра ответила бы «уже взято» или «подзадание»)
         var taken = world.Quests?.Any(q => q.Id == id) == true;
-        if (agent && !taken && place.Connection.QuestChecks([id]) is { Ok: true, Values: { Count: 1 } codes })
-            (canTake, why) = (codes[0] == QuestRefusals.Allowed, QuestRefusals.Text(codes[0], card));
+        // Подзадание «одно из» берётся у NPC, но можно ли — игра решает по родителю
+        var asked = place.Connection.QuestCard(card.Quest.ParentId) is { Quest.Options.Count: > 0 } parent ? parent : card;
+        if (agent && !taken && place.Connection.QuestChecks([asked.Quest.Id]) is { Ok: true, Values: { Count: 1 } codes })
+            (canTake, why) = (codes[0] == QuestRefusals.Allowed, QuestRefusals.Text(codes[0], asked));
         var view = AgentView.Card(card, place.Connection.QuestPlaces(card, world.Host.Position), world, place.Connection.Lookup(), why, canTake);
         if (taken)
             view.AddFirst(new JProperty("taken", true));

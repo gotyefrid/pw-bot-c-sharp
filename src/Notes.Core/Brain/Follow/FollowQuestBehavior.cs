@@ -170,7 +170,8 @@ public sealed class FollowQuestBehavior(LeaderBoard board, QuestGuide? guide = n
                 continue;
             }
 
-            if (c.Executor.Control.Calls.QuestChecks([quest.Id]) is { Ok: true, Values: { Count: 1 } codes } && codes[0] != 0)
+            // Подзадание «одно из»: можно ли взять, игра решает по родителю
+            if (c.Executor.Control.Calls.QuestChecks([quest.ParentId != 0 ? quest.ParentId : quest.Id]) is { Ok: true, Values: { Count: 1 } codes } && codes[0] != 0)
             {
                 c.Say($"follow-take-{quest.Id}", $"Задания: «{quest.Name}» у главного, а мне игра его пока не даёт (код {codes[0]}) — "
                                                  + "проверяю снова (не сдано предыдущее?)", seconds: 300);

@@ -87,6 +87,22 @@ public class QuestAutoFillTests
         Assert.Contains(QuestAutoFill.Collect(Facts(Q(2))).Rows, r => r.Id == 2);
     }
 
+    // «Одно из»: где есть кого убить — бот выберет сам, обмен и награду на выбор — только игрок
+    [Fact]
+    public void Exchange_choice_is_left_to_player()
+    {
+        var hunt = Q(10, goal: QuestGoals.Parts) with { Options = [Q(11, parent: 10, goal: QuestGoals.Kill), Q(12, parent: 10, goal: QuestGoals.Kill)] };
+        var exchange = Q(20, goal: QuestGoals.Parts) with { Options = [Q(21, parent: 20, goal: QuestGoals.Collect), Q(22, parent: 20, goal: QuestGoals.Instant)] };
+        var cards = new[] { hunt, exchange }.ToDictionary(q => q.Id, q => new QuestCard(q) { ByNpc = false });
+
+        var fill = QuestAutoFill.Collect(new(new Notes.Tests.Fakes.FakeWorld().Snapshot(), [], [hunt, exchange],
+            id => cards.TryGetValue(id, out var c) ? c : null, (_, _) => [], new QuestSettings { SkipNames = [] }, _ => QuestWhere.World,
+            new QuestQueue(), null, []));
+
+        Assert.Equal([10], fill.Rows.Select(r => r.Id));
+        Assert.Equal((20, QuestRules.PlayerChooses), (Assert.Single(fill.Skipped).Id, fill.Skipped[0].Why));
+    }
+
     // «Яшма»: взят вариант 79 ур., игра даёт и 81 — строка одна и не цепочка; мест у камней в справочнике нет — «место неизвестно» не ставим
     [Fact]
     public void Prepared_quest_is_one_row_with_known_place()

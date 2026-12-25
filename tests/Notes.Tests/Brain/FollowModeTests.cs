@@ -1822,11 +1822,29 @@ public class FollowModeTests
         var wolf = new QuestInfo(5913, "Свирепый волк", 5910, QuestGoals.Kill, Trainer, [], []) { GiverNpc = Trainer };
         _me.QuestCandidates = [new QuestInfo(5910, "Умение управления", 0, QuestGoals.Parts, 0, [], []) { GiverNpc = Trainer, Options = [wolf] }];
         _leader.Quests = [new QuestInfo(5910, "Умение управления", 0, QuestGoals.Parts, 0, [], []), wolf];
+        // На номер подзадания проверка игры всегда отвечает отказом
+        _actions.QuestCheckAnswers[5913] = 18;
 
         Tick();
         Tick(1.1);
 
         Assert.Equal(["npc-hello", "accept-task 5913"], _actions.Calls);
+    }
+
+    [Fact]
+    public void ChooseOneParentRefused_SubquestNotTaken()
+    {
+        const uint Trainer = 11534;
+        AddNpc(_me, Trainer, 3);
+        var wolf = new QuestInfo(5913, "Свирепый волк", 5910, QuestGoals.Kill, Trainer, [], []) { GiverNpc = Trainer };
+        _me.QuestCandidates = [new QuestInfo(5910, "Умение управления", 0, QuestGoals.Parts, 0, [], []) { GiverNpc = Trainer, Options = [wolf] }];
+        _leader.Quests = [new QuestInfo(5910, "Умение управления", 0, QuestGoals.Parts, 0, [], []), wolf];
+        _actions.QuestCheckAnswers[5910] = 7;
+
+        Tick();
+        Tick(1.1);
+
+        Assert.DoesNotContain(_actions.Calls, call => call.StartsWith("accept-task"));
     }
 
     [Fact]

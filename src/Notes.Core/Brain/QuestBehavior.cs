@@ -702,7 +702,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
 
     private static bool SameMap(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
-    // Взять задание у того, кто даёт; «выполнить одно из подзаданий» — подзадание, которое разрешает игра (нет такого — не брать)
+    // Взять задание у того, кто даёт; «выполнить одно из подзаданий» — подзадание (выбирать должен игрок — не брать)
     private bool Take(BrainContext c, QuestInfo offer)
     {
         if (!_options.TryGetValue(offer.Id, out var take))
@@ -710,7 +710,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             take = Option(c, offer);
             if (take is null)
             {
-                Refuse(c, offer.Id, "игра не разрешает ни одно из подзаданий");
+                Refuse(c, offer.Id, QuestRules.PlayerChooses);
                 return true;
             }
             _options[offer.Id] = take;
@@ -1826,24 +1826,22 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     private string NoDoor(QuestPlace place)
         => $"место — в «{(place.Map is { } map ? _guide.Points.Maps.Name(map) ?? $"карта {map}" : "?")}», а двери туда отсюда нет (пускает NPC или нужен уровень выше)";
 
-    // «Выполнить одно из подзаданий»: NPC выдаёт подзадание — первое, которое игра разрешает (как пункты его окна); обычное — само
+    // «Выполнить одно из подзаданий»: NPC выдаёт подзадание — первое, которое бот вправе выбрать сам; обычное — само. Можно ли взять,
+    // игра решает по родителю (он уже в «Доступных»): на номер подзадания её проверка всегда отвечает отказом
     private static QuestInfo? Option(BrainContext c, QuestInfo quest)
     {
         if (quest.Options.Count == 0)
             return quest;
 
-        var check = c.Executor.Control.Calls.QuestChecks(quest.Options.Select(o => o.Id).ToList());
-        var option = check is { Ok: true, Values: { } codes } && codes.Count == quest.Options.Count
-            ? quest.Options.Where((_, i) => codes[i] == 0).FirstOrDefault()
-            : quest.Options[0];
-        if (option is null)
+        if (QuestRules.OptionOf(quest) is not { } option)
             return null;
 
         c.Log.Info($"{QuestPlanner.Title(quest)} выдаётся подзаданием — беру {QuestPlanner.Title(option)}");
         return option with { GiverNpc = option.GiverNpc != 0 ? option.GiverNpc : quest.GiverNpc };
     }
 
-    // Взятое задание не попало в журнал, а игра больше не даёт его взять — выполнилось сразу при взятии (тип 5)
+    // Взятое задание не попало в журнал, а игра больше не даёт его взять — выполнилось сразу при взятии (тип 5). Подзадание — спрашивать
+    // о родителе
     private static bool DoneOnTake(BrainContext c, int task)
         => c.Executor.Control.Calls.QuestChecks([task]) is { Ok: true, Values: { Count: 1 } codes } && codes[0] != 0;
 
@@ -2158,7 +2156,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         }
 
         var has = quests.Any(q => q.Id == _dealTask);
-        var instant = _dealAccept && !has && (Paid(c, _dealTask) || c.Now - _stageAt >= DialogWait && DoneOnTake(c, _dealTask));
+        var instant = _dealAccept && !has && (Paid(c, _dealTask) || c.Now - _stageAt >= DialogWait && DoneOnTake(c, DeferKey(_dealTask, accept: true)));
         var done = _dealAccept ? has || instant : !has;
         Status = _dealAccept ? $"задания: беру {_dealTask}" : $"задания: сдаю {_dealTask}";
         if (!done && c.Now - _stageAt < DealWait)

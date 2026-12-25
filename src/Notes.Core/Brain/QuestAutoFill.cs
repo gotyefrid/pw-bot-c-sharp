@@ -74,6 +74,7 @@ public static class QuestAutoFill
             q => Why(q, f.Rules, f.Where(q.Id), f.Queue.Stuck.TryGetValue(q.Id, out var stuck) && stuck.Until is null)
                  ?? (f.Taken.Any(t => t.Id == q.Id) ? null
                      : f.Chains?.Repurchase(q.Id) == true ? "повторная покупка за деньги"
+                     : q.Options.Count > 0 && QuestRules.OptionOf(q) is null ? QuestRules.PlayerChooses
                      // Сделал — игра даёт его снова: автосбор покупал бы по кругу
                      : f.Card(q.Id) is { DoneByTaking: true, CanRedo: true } ? "выполняется при взятии, повторяемое — добавьте сами" : null)
                  ?? Fork(q),

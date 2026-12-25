@@ -129,6 +129,16 @@ public static class QuestRules
             w.Host.Position, skipped: q => Skipped(q, settings, Parent));
     }
 
+    /// <summary>Причина, когда <see cref="OptionOf"/> нечего выбрать.</summary>
+    public const string PlayerChooses = "на выбор — обмен или награда: выберите сами у NPC, взятое бот доделает";
+
+    /// <summary>
+    /// Какое подзадание взять у «выполнить одно из»: первое, где есть что делать (убить, дойти, свои подзадания). Остальные — обмен вещей,
+    /// ставка, выбор награды: ошибку не вернуть, выбирает игрок — null.
+    /// </summary>
+    public static QuestInfo? OptionOf(QuestInfo quest)
+        => quest.Options.FirstOrDefault(o => o.Goal is QuestGoals.Kill or QuestGoals.Reach or QuestGoals.Parts);
+
     /// <summary>
     /// Почему бот не берёт это задание, а не его вина, — цель, которую бот не умеет (вопрос, мини-игра, охрана NPC…); null — берёт.
     /// Задание в очереди бот берёт и так (его поставил игрок).

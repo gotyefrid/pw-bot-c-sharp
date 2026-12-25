@@ -1126,21 +1126,66 @@ public class QuestBehaviorTests
     private static QuestInfo Wolf() => new(5913, "Свирепый волк", 5910, QuestGoals.Kill, Trainer,
         [new QuestTarget(1047, 0, 0) { DropItem = 11531, DropNeed = 1 }], []) { GiverNpc = Trainer };
 
-    [Fact]
-    public void ChooseOneQuest_TakesOptionTheGameAllows()
+    // «Умение управления»: на номера подзаданий проверка игры всегда отвечает «подзадание» (18), разрешает она родителя
+    private void Mastery(params QuestInfo[] options)
     {
-        var scorpion = new QuestInfo(5914, "Узорчатый скорпион", 5910, QuestGoals.Kill, Trainer, [], []);
-        _world.QuestCandidates =
-        [
-            new QuestInfo(5910, "Умение управления", 0, QuestGoals.Parts, 0, [], []) { GiverNpc = Trainer, Options = [Wolf(), scorpion] },
-        ];
-        _actions.QuestCheckAnswers[5913] = 9;
+        _world.QuestCandidates = [new QuestInfo(5910, "Умение управления", 0, QuestGoals.Parts, 0, [], []) { GiverNpc = Trainer, Options = options }];
+        foreach (var option in options)
+            _actions.QuestCheckAnswers[option.Id] = 18;
         AddNpc(0x80104103, Trainer, "Дрессировщик Лисюэ", 3);
+    }
+
+    [Fact]
+    public void ChooseOneQuest_TakesOptionWhenTheGameAllowsParent()
+    {
+        Mastery(Wolf(), new QuestInfo(5914, "Узорчатый скорпион", 5910, QuestGoals.Kill, Trainer, [], []));
 
         Tick();
         Tick(1.1);
 
-        Assert.Equal(["npc-hello", "accept-task 5914"], _actions.Calls);
+        Assert.Equal(["npc-hello", "accept-task 5913"], _actions.Calls);
+    }
+
+    [Fact]
+    public void ChooseOneQuest_ParentRefusedByTheGame_NotAsked()
+    {
+        Mastery(Wolf());
+        _actions.QuestCheckAnswers[5910] = 15;
+
+        Tick();
+        Tick(1.1);
+
+        Assert.Empty(_actions.Calls);
+    }
+
+    // Журнал запаздывает: родителя игра ещё даёт — подзадание не взято, а не «выполнено при взятии»
+    [Fact]
+    public void ChooseOneQuest_JournalIsLate_WaitsForIt()
+    {
+        Mastery(Wolf());
+
+        Tick();
+        Tick(1.1);
+        Tick(1.1);
+        Assert.Equal(["npc-hello", "accept-task 5913"], _actions.Calls);
+
+        _world.Quests = [new QuestInfo(5910, "Умение управления", 0, QuestGoals.Parts, 0, [], []), Wolf()];
+        _actions.QuestCheckAnswers[5910] = 3;
+        Tick();
+        Assert.Equal(["npc-hello", "accept-task 5913", "npc-back"], _actions.Calls);
+    }
+
+    // Обмен, ставка, награда на выбор: наугад не берём, причина — для страницы
+    [Fact]
+    public void ChooseOneQuest_ExchangeIsLeftToPlayer()
+    {
+        Mastery(new QuestInfo(5914, "Первая вещь", 5910, QuestGoals.Instant, 0, [], []), new QuestInfo(5915, "Вторая вещь", 5910, QuestGoals.Collect, Trainer, [], []));
+
+        Tick();
+        Tick(1.1);
+
+        Assert.Empty(_actions.Calls);
+        Assert.Contains(Report.NotTaken, h => h.Id == 5910 && h.Why == QuestRules.PlayerChooses);
     }
 
     [Fact]
