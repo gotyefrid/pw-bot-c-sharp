@@ -80,17 +80,18 @@ internal static class QuestQueueCommands
                         var offers = QuestOffers.Takeable(m.World!, ids => m.Conn!.QuestChecksGently(m.World!, ids), new QuestSettings { SkipNames = [] }, out var problem);
                         if (problem is not null)
                             log.Warning($"{m.Nick}: проверка «можно взять» не вышла ({problem}) — беру из списка игры");
-                        return m.World! with { AvailableQuests = offers };
+                        return (World: m.World! with { AvailableQuests = offers }, Stale: problem is not null);
                     }).ToList();
-                    var fills = members.Zip(fresh, (m, w) =>
+                    var fills = members.Zip(fresh, (m, f) =>
                     {
-                        var c = m.Conn!;
+                        var (c, w) = (m.Conn!, f.World);
                         var done = (w.QuestsDone ?? []).Where(d => !d.Failed).Select(d => d.Id).Concat(w.Quests!.Select(q => q.Id)).ToHashSet();
                         return new MemberFill(m.Nick, w.Host.Level, QuestAutoFill.Collect(new GatherFacts(w, w.Quests!, w.AvailableQuests ?? [], c.QuestCard,
                             c.QuestPlaces, m.Rules, id => c.QuestCard(id) is { } card ? c.Where(card) : null, queue, c.Chains(), done) { Prepared = ready }));
                     }).ToList();
                     var fill = group != 0 ? QuestAutoFill.Merge(fills, scope, conn.QuestCard, ready, unknown) : fills[0].Fill;
                     QuestAutoFill.Gather(queue, fill, links, Title, DateTime.UtcNow);
+                    queue.Gathered = queue.Gathered! with { Stale = fresh.Any(f => f.Stale) };
                     log.Info($"{who}: {QuestAutoFill.Text(queue.Gathered!)}");
                 }
                 catch (Exception e)

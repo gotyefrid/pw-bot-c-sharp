@@ -56,6 +56,9 @@ public sealed record QuestGather(DateTime At, int Added, IReadOnlyList<QuestSkip
 
     /// <summary>Автосбор группы: чьих сборов не дождался (собрал из тех, что были).</summary>
     public IReadOnlyList<string> Late { get; init; } = [];
+
+    /// <summary>Проверка игры «можно взять» не вышла (в группе — хоть у одного): собрано по её сохранённому списку, он отстаёт.</summary>
+    public bool Stale { get; init; }
 }
 
 /// <summary>
@@ -287,6 +290,7 @@ public static class QuestAutoFill
         if (other.Count > 0)
             why.Add($"другие разделы (добавьте сами): {string.Join(", ", Counts(other.Select(s => s.Why.Substring(OtherSection.Length - 1, s.Why.IndexOf('»') - OtherSection.Length + 2))))}");
         return (gather.Added > 0 ? $"Собрано строк: {gather.Added}" : "Собрать нечего")
+               + (gather.Stale ? "; игра не ответила, список мог устареть" : "")
                + (why.Count > 0 ? $"; не взяты: {string.Join(", ", why)}" : "")
                + (gather.Late.Count > 0 ? $"; не дождался сборов: {string.Join(", ", gather.Late)}" : "");
     }

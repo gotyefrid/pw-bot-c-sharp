@@ -85,6 +85,9 @@ public class QuestQueueCommandTests
         Assert.Equal(["gather", "auto True"], asked);
         Assert.Equal("Собрать нечего", (string?)reply["done"]);
         Assert.Equal("место неизвестно", (string?)reply["gathered"]!["skipped"]![0]!["why"]);
+        Assert.DoesNotContain("устареть", (string?)reply["gathered"]!["text"]);
+        _queue.Gathered = _queue.Gathered! with { Stale = true };
+        Assert.StartsWith("Собрать нечего; игра не ответила, список мог устареть; не взяты", (string?)Go("""{"do":"auto","on":true}""")["gathered"]!["text"]);
         Assert.Throws<ControlException>(() => Run("""{"do":"gather"}"""));
         Assert.Throws<ControlException>(() => Go("""{"do":"auto"}"""));
     }
