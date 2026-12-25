@@ -70,7 +70,7 @@ internal static class QuestCategoryCommand
                 Console.WriteLine($"  {(quest.ParentId == 0 ? "" : "  ")}{quest.Id} «{quest.Name}» — {Text(Named(reader.ReadQuestCard(quest.Id))?.Category)}");
         }
         List("Принятые:", world.Quests);
-        List("Доступные (сохранённый список окна):", world.AvailableQuests);
+        List("Доступные (сохранённый список окна, без сданных):", world.AvailableQuests);
 
         var clients = Notes.Core.Clients.NativeWindows.FindClientProcesses();
         var ids = args.TakeWhile(a => a != "--server").Select(a => int.TryParse(a, out var n) ? n : 0)

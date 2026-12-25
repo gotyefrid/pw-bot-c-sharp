@@ -79,6 +79,60 @@ public class QuestDoneTests
         Assert.Null(Reader(profile).ReadQuestTable());
     }
 
+    // Из игры: сделал задание руками, окно «Задания» не открывал — игра держит его в «Доступных», и страница предлагала «+ В очередь».
+    // Остаются: не сданное, проваленное, повторяемое, дневное и то, что в сданные не пишется
+    [Theory]
+    [InlineData("comeback146")]
+    [InlineData("comeback136")]
+    [InlineData("pwclassic136")]
+    public void Done_quest_leaves_available_but_repeatable_stays(string server)
+    {
+        var profile = new ProfileCatalog().Load(server).Data;
+        var q = profile.Quests;
+        const uint pointers = 0x0B10_0000, records = 0x0D00_0000;
+        var memory = new MemoryImage();
+        memory.WriteUInt32(BasePointer, BasePtr);
+        memory.WriteUInt32(BasePtr + profile.Base.Game, Game);
+        memory.Map(Host, 0x2000);
+        memory.WriteUInt32(Game + profile.Host.Struct, Host);
+        memory.WriteUInt32(Host + profile.Host.Quests, Book);
+        memory.Map(Book, 0x20);
+        memory.WriteUInt32(Book + q.Done, Done);
+        memory.Map(Done, 0x100);
+        memory.Map(Lists, 0x200);
+        memory.WriteUInt32(Lists, Lists);
+        memory.Map(pointers, 0x40);
+
+        // Номер, «пишется в сданные», «можно снова», «раз в день»; сданы все, кроме 2; 3 — провалено
+        var quests = new (ushort Id, byte Records, byte Redo, uint Daily)[] { (1, 1, 0, 0), (2, 1, 0, 0), (3, 1, 0, 0), (4, 1, 1, 0), (5, 1, 0, 1), (6, 0, 0, 0) };
+        memory.WriteUInt32(Lists + q.Available, pointers);
+        memory.WriteUInt32(Lists + q.Available + 4, pointers + (uint)quests.Length * 4);
+        for (var i = 0u; i < quests.Length; i++)
+        {
+            var (id, record, redo, daily) = quests[i];
+            var at = records + i * 0x1000;
+            memory.Map(at, 0x600);
+            memory.WriteUInt32(pointers + i * 4, at);
+            memory.WriteUInt32(at + q.Id, id);
+            memory.WriteBytes(at + q.RecordsDone, [record]);
+            memory.WriteBytes(at + q.CanRedo, [redo]);
+            memory.WriteUInt32(at + q.Frequency, daily);
+        }
+        var reader = new WorldReader(memory, new GameRoots(memory, BasePointer, profile, questLists: Lists), profile);
+        Assert.Equal([1, 2, 3, 4, 5, 6], reader.ReadAvailableQuests()!.Select(a => a.Id));
+
+        var done = quests.Where(x => x.Id != 2).ToList();
+        memory.WriteBytes(Done, BitConverter.GetBytes((ushort)done.Count));
+        for (var i = 0; i < done.Count; i++)
+        {
+            var at = Done + q.DoneEntries + (uint)i * q.DoneSize;
+            memory.WriteBytes(at, BitConverter.GetBytes(done[i].Id));
+            memory.WriteBytes(at + q.DoneFlags, [(byte)(done[i].Id == 3 ? 1 : 0)]);
+        }
+
+        Assert.Equal([2, 3, 4, 5, 6], reader.ReadAvailableQuests()!.Select(a => a.Id));
+    }
+
     // Таблица из одной корзины: узлы подряд с номером и записью
     private void Table(params (uint Id, uint Template)[] records)
     {

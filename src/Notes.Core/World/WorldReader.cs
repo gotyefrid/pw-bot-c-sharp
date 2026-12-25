@@ -964,6 +964,8 @@ public sealed class WorldReader
     /// <summary>
     /// Доступные задания — как вкладка «Доступные» окна «Задания», по порядку (прогресса у них нет). Не входит в снимок мира —
     /// по требованию. null — в профиле их нет или код с переменной не нашёлся.
+    /// Игра перестраивает этот список, только когда открывают или обновляют её окно «Задания», поэтому сданное (<see cref="ReadQuestsDone"/>)
+    /// убираем сами — кроме того, что берётся снова (<see cref="Brain.QuestQueue.ByJournal"/>).
     /// </summary>
     public IReadOnlyList<QuestInfo>? ReadAvailableQuests()
     {
@@ -981,10 +983,12 @@ public sealed class WorldReader
         if (!MemoryBlock.TryRead(_memory, begin, count * 4, out var pointers))
             return result;
 
+        var done = new HashSet<int>((ReadQuestsDone() ?? []).Where(d => !d.Failed).Select(d => d.Id));
         for (var i = 0; i < count; i++)
         {
             var address = pointers.UInt32((uint)i * 4);
-            if (ReadQuestTemplate(address, null, 0, null) is { } quest)
+            if (ReadQuestTemplate(address, null, 0, null) is { } quest
+                && !(done.Contains(quest.Id) && ReadQuestCard(address) is { } card && !Brain.QuestQueue.ByJournal(card)))
                 result.Add(quest with { TimeLimitInside = SubtreeTimeLimit(address, quest.TimeLimit, 0) });
         }
         return result;
