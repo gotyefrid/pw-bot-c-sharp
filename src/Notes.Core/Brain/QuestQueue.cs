@@ -183,7 +183,7 @@ public sealed class QuestQueue(QuestQueueState? saved = null, QuestQueueSave? sa
     /// Что персонаж <paramref name="nick"/> уже просил или сделал, а игра не помнит (<see cref="QuestAsked"/>): true — сделано (бот видел
     /// задание в журнале, потом его не стало; отдающее монеты или вещи — получил), false — заплатил, чем кончилось, ещё не видно; null — не
     /// просил. Второй раз не просим: игра такое даёт снова и снова. Запись — здесь, а не у бота, и сохраняется со строками: переживает
-    /// «Стоп → Старт» и перезапуск. Забывается, когда игрок ставит задание заново, у неясного — по «Повторить».
+    /// «Стоп → Старт» и перезапуск. Забывается, когда строка закрыта или игрок ставит задание заново, у неясного — и по «Повторить».
     /// </summary>
     public bool? Asked(string nick, int id) => State.Asked.FirstOrDefault(a => a.Id == id && a.Nick == nick)?.Done;
 
@@ -258,9 +258,12 @@ public sealed class QuestQueue(QuestQueueState? saved = null, QuestQueueSave? sa
             }
             var eaten = rows.Where(r => links(r).All(mine.Contains)).ToList();
             // Задание поставили заново — и делаем, и выбираем в нём заново. Звено стояло и раньше (строку вобрала новая) — кто его сделал,
-            // второй раз не делает
+            // второй раз не делает. Неясное игрок этим решил, как «Повторить»; автосбор (Together) — нет
+            var again = State.Asked.Where(a => !have.Contains(a.Id) && mine.Contains(a.Id) && (a.Done || !_together)).ToList();
+            foreach (var unclear in again.Where(a => !a.Done))
+                Unstick(unclear.Id);
             Set(rows.Except(eaten).Append(row).ToList(), picks: State.Picks.Where(p => have.Contains(p.Quest) || !mine.Contains(p.Quest)).ToList(),
-                asked: State.Asked.Where(a => !a.Done || have.Contains(a.Id) || !mine.Contains(a.Id)).ToList());
+                asked: State.Asked.Except(again).ToList());
             _emptiedByPlayer = false;
             var what = row.Chain ? $"цепочка {title(id)} ({mine.Count} {Plural(mine.Count)})" : title(id);
             return $"В очередь: {what}" + (eaten.Count > 0 ? $"; вошли в неё и убраны строки: {string.Join(", ", eaten.Select(r => title(r.Id)))}" : "");
@@ -376,7 +379,7 @@ public sealed class QuestQueue(QuestQueueState? saved = null, QuestQueueSave? sa
 
     /// <summary>
     /// Строка сделана (бот): уходит из очереди, счётчик сделанного растёт. <paramref name="done"/> — нет: делать её сегодня нельзя, уходит
-    /// без счёта. <paramref name="links"/> — её звенья: неясных среди них больше нет.
+    /// без счёта. <paramref name="links"/> — её звенья, которых нет в других строках: что с ними было, у всех забывается — завтра их ставят заново.
     /// </summary>
     public void Complete(QuestQueueRow row, bool done = true, IEnumerable<int>? links = null)
     {
@@ -387,7 +390,7 @@ public sealed class QuestQueue(QuestQueueState? saved = null, QuestQueueSave? sa
             if (done)
                 Interlocked.Increment(ref _done);
             var closed = links?.ToList() ?? [];
-            Set(State.Rows.Where(r => r != row).ToList(), edit: false, asked: State.Asked.Select(a => closed.Contains(a.Id) ? a with { Done = true } : a).ToList());
+            Set(State.Rows.Where(r => r != row).ToList(), edit: false, asked: State.Asked.Where(a => !closed.Contains(a.Id)).ToList());
             _emptiedByPlayer = false;
         }
     }

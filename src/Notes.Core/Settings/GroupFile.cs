@@ -188,8 +188,9 @@ public sealed class GroupFile(string folder)
 
     public string Path { get; } = System.IO.Path.Combine(folder, FileName);
 
-    // Дольше — другое окно зависло; пишем без очереди
-    private static readonly TimeSpan LockWait = TimeSpan.FromSeconds(5);
+    // Дольше — другое окно зависло; пишем без очереди и, пока оно не отпустит, больше не ждём: очередей много, а окно закрывается
+    private static readonly TimeSpan LockWait = TimeSpan.FromSeconds(2);
+    private volatile bool _hung;
 
     /// <summary>Занять файл, чтобы другое окно не писало между чтением и записью; освобождает тот же поток.</summary>
     public IDisposable Lock()
@@ -197,7 +198,9 @@ public sealed class GroupFile(string folder)
         var mutex = new Mutex(initiallyOwned: false, MutexNames.For("groups", System.IO.Path.GetFullPath(Path).ToLowerInvariant()));
         try
         {
-            return new Held(mutex, mutex.WaitOne(LockWait));
+            var owned = mutex.WaitOne(_hung ? TimeSpan.Zero : LockWait);
+            _hung = !owned;
+            return new Held(mutex, owned);
         }
         catch (AbandonedMutexException)
         {

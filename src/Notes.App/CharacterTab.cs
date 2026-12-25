@@ -627,8 +627,8 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         });
     }
 
-    /// <summary>Переподключение: какой клиент закрыть и с какой точки маршрута продолжить.</summary>
-    private sealed record Resume(int Pid, int? RouteIndex);
+    /// <summary>Переподключение: какой клиент закрыть, с какой точки маршрута продолжить и в какой группе был (0 — ни в какой).</summary>
+    private sealed record Resume(int Pid, int? RouteIndex, int Group);
 
     // Идёт переподключение: после входа — снова «Старт»
     private Resume? _resume;
@@ -669,7 +669,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
             return;
         }
 
-        var resume = new Resume(connection.Pid, connection.Bot?.Brain.Part<IRouteProgress>()?.Index);
+        var resume = new Resume(connection.Pid, connection.Bot?.Brain.Part<IRouteProgress>()?.Index, GroupId);
         _holdStarted = true;
         Disconnect();
 
@@ -795,7 +795,13 @@ public sealed class CharacterTab : ObservableObject, IDisposable
 
         SelectedClient = client;
         Connect(anyway: false);
-        if (resume is not null && IsConnected)
+        // Пока перезаходил, вывели из группы: на свою очередь сам не перехожу, как и бот на ходу
+        if (resume is { Group: > 0 } && Settings.Mode == BotMode.LevelUp && _groupBook.Of(nick)?.Id != resume.Group)
+        {
+            _log.Warning($"{nick} больше не в группе {resume.Group} — бот не запущен. Своя очередь — по «Старт»");
+            BotState = "Ожидание";
+        }
+        else if (resume is not null && IsConnected)
         {
             _log.Info($"{nick} снова в игре — продолжаю");
             Start(CallTransport.Window, resume.RouteIndex);

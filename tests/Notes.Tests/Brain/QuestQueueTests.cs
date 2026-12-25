@@ -178,4 +178,19 @@ public class QuestQueueTests
         Assert.Equal((was, version + 1), (queue.State.Edits, queue.State.Version));
         Edited(() => queue.Clear());
     }
+
+    // Строка группы закрыта — забыто у всех, и у того, чьего клиента завтра не будет; звено, что есть и в другой строке, помнится
+    [Fact]
+    public void Closed_row_forgets_what_everyone_did()
+    {
+        var queue = new QuestQueue();
+        queue.Add(51, false, _ => [51, 41], i => $"{i}");
+        queue.Add(7, false, r => [r.Id], i => $"{i}");
+        queue.MarkAsked("Альфа", 51, done: true);
+        queue.MarkAsked("Бета", 41, done: true);
+        queue.MarkAsked("Бета", 7, done: true);
+        queue.Complete(new QuestQueueRow(51, false), links: [51, 41]);
+
+        Assert.Equal([new QuestAsked("Бета", 7, true)], queue.State.Asked);
+    }
 }

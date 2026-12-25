@@ -657,22 +657,139 @@ public class QuestBehaviorQueueTests
 
     private int Taken => _actions.Calls.Count(c => c == "accept-task 80");
 
-    // Взяли за плату, окно закрыли, задание пропало (провалено или сдано руками) — второй раз не платим
-    [Fact]
-    public void Paid_quest_gone_while_window_was_closed_is_not_taken_again()
+    private bool Returned => _actions.Calls.Any(c => c.StartsWith("return-task 80"));
+
+    private QuestInfo TakePaid()
     {
         var q = AddPaid();
         for (var i = 0; i < 20 && Taken == 0; i++)
             Tick();
         _world.Quests = [q];
-        Tick();
+        for (var i = 0; i < 3; i++)
+            Tick();
+        return q;
+    }
+
+    // Взяли за плату, окно закрыли, задание пропало (сдано руками или провалено): просьбы без ответа нет — решает игра
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Paid_quest_gone_while_window_was_closed_is_up_to_the_game(bool gives)
+    {
+        TakePaid();
+        Assert.Empty(_queue.State.Asked);
         Restart();
         _world.Quests = [];
+        _actions.QuestCheckAnswers[80] = gives ? 0u : 21u;
+        for (var i = 0; i < 20; i++)
+            Tick(1);
+
+        Assert.Equal(gives, Taken > 1);
+        Assert.DoesNotContain(_queue.Stuck.Values, s => s.Why.Contains("засчиталось ли"));
+    }
+
+    // Журнал после перезахода первые ходы пуст, а задание с отметкой «неясно» в нём лежит: сдаёт, а не стоит до «Повторить»
+    [Theory]
+    [InlineData(0)]
+    [InlineData(4)]
+    [InlineData(20)]
+    [InlineData(40)]
+    public void Unclear_quest_back_in_journal_goes_on(int empty)
+    {
+        var q = AddPaid();
+        _queue.MarkAsked(_world.Name, 80, done: false);
+        Restart();
+        _world.Quests = [];
+        for (var i = 0; i < empty; i++)
+            Tick(1);
+        Assert.Equal(empty > 30, _queue.Stuck.ContainsKey(80));
+        Assert.Equal(empty > 35, _stopped is not null);
+        _world.Quests = [q];
+        for (var i = 0; i < 40 && !Returned; i++)
+            Tick(1);
+
+        Assert.True(Returned);
+        Assert.Equal(0, Taken);
+        Assert.Empty(_queue.Stuck);
+    }
+
+    // Просили, ответа не видели, а игра теперь не даёт: причина — её, а не «не видно»; даст — всё равно не просим
+    [Fact]
+    public void Unclear_quest_refused_by_the_game_is_not_stuck()
+    {
+        AddTrip();
+        AskTrip();
+        Restart();
+        _actions.QuestCheckAnswers[77] = 21;
         for (var i = 0; i < 40; i++)
+            Tick(1);
+        Assert.Empty(_queue.Stuck);
+        Assert.Contains("не его время", _stopped);
+
+        _actions.QuestCheckAnswers.Remove(77);
+        _brain = null;
+        for (var i = 0; i < 60; i++)
+            Tick(1);
+        Assert.Contains("засчиталось ли", _queue.Stuck[77].Why);
+        Assert.Equal(1, Trips);
+    }
+
+    // Просьба ушла, «Стоп» до ответа, NPC не дал: взятое было бы в журнале — просим снова
+    [Fact]
+    public void Paid_quest_stopped_in_deal_and_not_given_is_asked_again()
+    {
+        AddPaid();
+        for (var i = 0; i < 20 && Taken == 0; i++)
+            Tick();
+        Restart();
+        for (var i = 0; i < 20; i++)
+            Tick(1);
+
+        Assert.True(Taken > 1);
+    }
+
+    // Бот сдал, окно закрыли раньше, чем закрылась строка: после запуска — сделано, второй раз не берём и не платим
+    [Fact]
+    public void Paid_quest_handed_in_just_before_restart_is_done()
+    {
+        TakePaid();
+        for (var i = 0; i < 20 && !Returned; i++)
+            Tick();
+        Assert.True(Returned);
+        _world.Quests = [];
+        Tick();
+        Tick();
+        Restart();
+        for (var i = 0; i < 20; i++)
             Tick(1);
 
         Assert.Equal(1, Taken);
-        Assert.Contains("засчиталось ли", _queue.Stuck[80].Why);
+        Assert.Empty(_queue.Stuck);
+        Assert.Empty(_queue.State.Rows);
+        Assert.Empty(_queue.State.Asked);
+    }
+
+    // Застряло «не видно», игрок поставил задание заново — просим; автосбор такого не решает
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Unclear_quest_added_again_by_player_is_asked(bool gather)
+    {
+        AddTrip();
+        AskTrip();
+        for (var i = 0; i < 10; i++)
+            Tick(1);
+        Assert.Contains("засчиталось ли", _queue.Stuck[77].Why);
+        _queue.Remove(77, r => [r.Id], i => $"{i}");
+        if (gather)
+            _queue.Together(() => Add(77));
+        else
+            Add(77);
+        _brain = null;
+        for (var i = 0; i < 20; i++)
+            Tick(1);
+
+        Assert.Equal(gather ? 1 : 2, Trips);
     }
 
     // NPC не дал — не заплачено: просим ещё, как обычное, и «не видно» не пишем
@@ -727,31 +844,34 @@ public class QuestBehaviorQueueTests
         Assert.Contains("(0,0; 200,0; h 0,0)", Drive);
     }
 
-    // В клиент под работающим ботом вошёл другой персонаж, ник не сразу прочитан: строки прежнего не закрываются его сданными
+    // Ник не прочитан (вход в мир) — очередь в этот ход не трогаем; вошёл другой персонаж — его очередь только по «Старт»
     [Fact]
-    public void Blank_name_leaves_queues_alone()
+    public void Other_character_stops_the_bot_and_queues_are_left_alone()
     {
         Talk(50, Elder);
         Talk(60, Guard);
         Add(50);
         var other = new QuestQueue(QuestQueueState.Empty with { Rows = [new QuestQueueRow(60, false)] });
         _own = n => n == "Бета" ? other : _queue;
-        _world.AvailableQuests = [_cards[60].Quest];
+        _world.AvailableQuests = [_cards[50].Quest, _cards[60].Quest];
+        _world.QuestsDone = [];
+        var name = _world.Name;
+        Tick();
         _world.QuestsDone = [new QuestDone(50, false)];
-        _world.Name = "Бета";
-        Tick();
-        Tick();
         _world.Name = "";
         for (var i = 0; i < 4; i++)
             Tick();
-        Assert.Single(_queue.State.Rows);
-        Assert.Single(other.State.Rows);
         Assert.Null(_stopped);
+        Assert.Single(_queue.State.Rows);
 
         _world.Name = "Бета";
-        Tick();
-        Tick();
-        Assert.Contains("(0,0; 200,0; h 0,0)", Drive);
+        _world.QuestsDone = [new QuestDone(50, false), new QuestDone(60, false)];
+        for (var i = 0; i < 4; i++)
+            Tick();
+        Assert.StartsWith($"в клиенте другой персонаж: Бета, а бот запущен для {name}", _stopped);
+        Assert.Single(_queue.State.Rows);
+        Assert.Single(other.State.Rows);
+        Assert.DoesNotContain("(0,0; 200,0; h 0,0)", Drive ?? "");
     }
 
     // Не повторяемое с тем же видом цели — по-прежнему: игра больше не даёт — сделано, даёт — просим до трёх раз

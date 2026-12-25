@@ -37,8 +37,9 @@ public sealed partial class QuestBehavior
     private QuestQueue? _queueOf;
     // Журнал этого хода — для названий, как в игре (текущее подзадание)
     private IReadOnlyList<QuestInfo>? _journalNow;
-    // В какой группе были на прошлом ходу и кто
-    private (string Nick, string Group) _groupWas;
+    // В какой группе были на прошлом ходу; с кем запущен бот
+    private string _groupWas = "";
+    private string? _startedAs;
 
     // Сданное ботом (сделка прошла, из журнала ушло) и когда: сделано, что бы игра ни отвечала на «можно взять» — «уже сдано» приходит
     // позже, а у дневных и повторяемых не приходит совсем. Снова в журнале или строки с ним больше нет — забывается
@@ -63,6 +64,10 @@ public sealed partial class QuestBehavior
     private readonly Dictionary<int, int> _journalPart = [];
     // Сколько вещей цели было у персонажа, когда просили и пока задание было в журнале (самое большее): столько же и после — их не забрали
     private readonly Dictionary<int, int> _journalItems = [];
+    // Просьба ушла, а чем кончилось, не видно: с какого времени. До JournalGone ждём — журнал мог ещё не прочитаться
+    private readonly Dictionary<int, DateTime> _unclear = [];
+    // Все звенья строк на прошлом ходу
+    private HashSet<int> _queueLinks = [];
     private readonly Dictionary<int, bool> _byJournal = [];
     // Звенья, которые бот пометил застрявшими: срок вышел или «Повторить» — снять и свои отсрочки
     private readonly HashSet<int> _stuckMarked = [];
@@ -109,11 +114,20 @@ public sealed partial class QuestBehavior
     // Вывели из группы или её распустили: на свою очередь (она могла лежать давно) сам не перехожу — только по «Старт»
     private bool LeftGroup(BrainContext c)
     {
-        if (_groupWas.Nick != c.World.Host.Name || GroupKey(c).Length > 0)
+        if (_groupWas.Length == 0 || GroupKey(c).Length > 0)
             return false;
         var rows = _guide.Queue!(c.World.Host.Name).State.Rows.Count;
-        return c.RequestStop($"{c.World.Host.Name} больше не в группе {_groupWas.Group} — останавливаюсь. "
+        return c.RequestStop($"{c.World.Host.Name} больше не в группе {_groupWas} — останавливаюсь. "
                              + (rows > 0 ? $"Своя очередь на месте (строк: {rows}): нажмите «Старт», чтобы делать её" : "Своя очередь пуста"));
+    }
+
+    // В клиент вошёл другой персонаж: его очередь — тоже только по «Старт»
+    private bool OtherHost(BrainContext c)
+    {
+        var nick = c.World.Host.Name;
+        _startedAs ??= nick;
+        return nick != _startedAs && c.RequestStop($"в клиенте другой персонаж: {nick}, а бот запущен для {_startedAs} — останавливаюсь. "
+                                                   + $"Нажмите «Старт», чтобы делать очередь {nick}");
     }
 
     private string GroupKey(BrainContext c) => _groups?.GroupOf(c.World.Host.Name) ?? "";
@@ -165,7 +179,6 @@ public sealed partial class QuestBehavior
         var done = listed?.Where(id => _donePrev.Contains(id) && chains?.Exists(id) != false && !ByJournal(id, false)).ToHashSet() ?? [];
         _donePrev = listed ?? [];
         WatchJournal(queue, quests, was ?? [], c, listed is null);
-        done.UnionWith(queue.AskedDone(w.Host.Name));
         // Сделанный выбор (развилка, «одно из») — сданные вместе с взятыми и то, что игрок выбрал на странице
         var taken = quests.Select(q => q.Id).ToHashSet();
         foreach (var back in _handed.Keys.Where(taken.Contains).ToList())
@@ -174,6 +187,7 @@ public sealed partial class QuestBehavior
         var unsure = _handed.Where(h => !done.Contains(h.Key) && c.Now - h.Value < HandedSure).Select(h => h.Key).ToHashSet();
         _doneKey = $"{listed?.Count}/{unsure.Count}";
         done.UnionWith(_handed.Keys);
+        done.UnionWith(queue.AskedDone(w.Host.Name));
         var links = new HashSet<int>();
         var state = queue.State;
         var have = new HashSet<int>(done.Concat(taken));
@@ -267,7 +281,7 @@ public sealed partial class QuestBehavior
                 if (ClosedToday(c, jade, pending, taken) is { } no)
                 {
                     // Вариант прошлого уровня в этот запуск сдан (в группе — и чей-то ещё) — строка сделана, хоть новый сегодня и не взять
-                    queue.Complete(row, done: group.Length > 0 || jade.Ids.Any(_handed.ContainsKey), jade.Ids);
+                    queue.Complete(row, done: group.Length > 0 || jade.Ids.Any(_handed.ContainsKey), OnlyIn(row, jade.Ids));
                     if (group.Length == 0)
                         _closed.Add($"{LinkTitle(pending[0])} — {no}");
                     c.Log.Warning($"Очередь: {LinkTitle(pending[0])} — {no}, строку закрываю (задание {pending[0]})");
@@ -294,7 +308,7 @@ public sealed partial class QuestBehavior
                 // Цепочки ещё читаются — по одному заданию строку не закрываем; в группе — пока в ней есть дело у другого участника
                 else if (!unread && !order.Any(unsure.Contains) && !Mates(c, group, row.Id))
                 {
-                    queue.Complete(row, links: order);
+                    queue.Complete(row, links: OnlyIn(row, jade?.Ids ?? order));
                     c.Log.Info($"Очередь: {LinkTitle(row.Id)} — сделано");
                     continue;
                 }
@@ -302,6 +316,7 @@ public sealed partial class QuestBehavior
             rows.Add(new QueueRow(row, path, pending));
         }
         queue.Notes = notes;
+        _queueLinks = links;
         foreach (var gone in _handed.Keys.Where(id => !links.Contains(id)).ToList())
             _handed.Remove(gone);
         // Строк нет (пройдена, очищена, пуста при «Старт») — очередь всё равно действует: бот сдаёт готовое и встаёт (QueueIdle), а не
@@ -313,17 +328,29 @@ public sealed partial class QuestBehavior
         foreach (var failed in w.QuestsDone?.Where(d => group.Length == 0 && d.Failed && rank.ContainsKey(d.Id) && !taken.Contains(d.Id) && !queue.IsStuck(d.Id, c.Now)
                                                         && w.AvailableQuests?.Any(q => q.Id == d.Id) != true && _offers?.Any(q => q.Id == d.Id) != true) ?? [])
             Stuck(c, failed.Id, "провалено");
-        // Просили повторяемое, которое отдаёт монеты или вещи, а чем кончилось — не видно: второй раз не просим, решает игрок
-        foreach (var id in rank.Keys.Where(id => queue.Asked(w.Host.Name, id) == false && !taken.Contains(id) && !_journalSeen.ContainsKey(id)
-                                                 && !queue.IsStuck(id, c.Now)).ToList())
-            Stuck(c, id, Unclear, once: true, forever: true);
+        // Просили, а чем кончилось — не видно: второй раз не просим (Offers), решает игрок. Не даёт игра — причина её, а не «не видно»
+        foreach (var id in rank.Keys.Concat(_unclear.Keys).Distinct().ToList())
+        {
+            if (!rank.ContainsKey(id) || queue.Asked(w.Host.Name, id) != false || taken.Contains(id) || _journalSeen.ContainsKey(id)
+                || _refusedCodes.ContainsKey(id) || queue.IsStuck(id, c.Now))
+                _unclear.Remove(id);
+            else if (!_unclear.TryGetValue(id, out var since))
+                _unclear[id] = c.Now;
+            else if (c.Now - since >= JournalGone)
+                Stuck(c, id, Unclear, once: true, forever: true);
+        }
+
+        // Звенья строки, которых нет в других строках
+        List<int> OnlyIn(QuestQueueRow row, IEnumerable<int> ids)
+            => ids.Except(state.Rows.Where(r => r != row).SelectMany(r => PreparedOf(r.Id)?.Ids
+                ?? (r.Chain && chains is not null ? chains.Path(r.Id, w.Host.Class, chosen).Links : [r.Id]))).ToList();
     }
 
     private const string Unclear = "просил один раз, но не видно, засчиталось ли: взятие могло не пройти, а задание — провалиться. Проверьте в игре; не засчиталось — нажмите «Повторить»";
 
     // Сдал (или выполнилось сразу при взятии): задание и его родители, которые ушли из журнала вместе с ним. Журнал весь пуст, хотя в нём
     // было и другое, — это не сдача, а непрочитанный журнал
-    private void HandedIn(IReadOnlyList<QuestInfo> quests, int task, DateTime now)
+    private void HandedIn(BrainContext c, IReadOnlyList<QuestInfo> quests, int task)
     {
         var was = _journalNow ?? [];
         var gone = new List<int> { task };
@@ -332,7 +359,12 @@ public sealed partial class QuestBehavior
         if (quests.Count == 0 && was.Any(q => !gone.Contains(q.Id)))
             return;
         foreach (var id in gone.Where(id => quests.All(q => q.Id != id)))
-            _handed[id] = now;
+        {
+            _handed[id] = c.Now;
+            // Игра этого не помнит — записываем сразу: окно закроют раньше, чем закроется строка
+            if (_queueLinks.Contains(id) && ChainOf(id) is null && ByJournal(id, c.World.QuestsDone is null))
+                _queueOf?.MarkAsked(c.World.Host.Name, id, done: true);
+        }
     }
 
     // Строку держу (в группе): первое несделанное звено взято или игра не сказала, что не даст его никогда (мал уровень — подрасту)
@@ -367,14 +399,17 @@ public sealed partial class QuestBehavior
     // (was — прошлый): это перезаход
     private void WatchJournal(QuestQueue queue, IReadOnlyList<QuestInfo> quests, IReadOnlyList<QuestInfo> was, BrainContext c, bool noList)
     {
-        var now = c.Now;
+        var (now, me) = (c.Now, c.World.Host.Name);
         foreach (var q in quests.Where(q => q.ParentId == 0 && ByJournal(q.Id, noList) && ChainOf(q.Id) is null))
         {
             _journalSeen[q.Id] = null;
-            // Взято за плату (и игроком тоже): пропадёт, пока бот закрыт, — чем кончилось, не узнать, сам второй раз не платит
-            if (Card(q.Id)?.CanRedo == true && _queueRun?.Rank.ContainsKey(q.Id) == true && queue.Asked(c.World.Host.Name, q.Id) is null
-                && new[] { q.Id }.Concat(quests.Where(p => p.ParentId == q.Id).Select(p => p.Id)).Any(id => Costs(id) || Card(id)?.Gives == true))
-                queue.MarkAsked(c.World.Host.Name, q.Id, done: false);
+            // В журнале — ответ виден, отметка больше не нужна. Кроме того, что засчитается само: пропадёт, пока бот закрыт, — чем
+            // кончилось, не узнать
+            if (queue.Asked(me, q.Id) is { } asked && Card(q.Id) is { } card
+                && (asked || card.Gives != true && quests.All(p => p.ParentId != q.Id || Card(p.Id) is { Gives: not true })))
+                queue.MarkAsked(me, q.Id, done: null);
+            if (queue.Stuck.TryGetValue(q.Id, out var stuck) && stuck.Why == (GroupKey(c).Length > 0 ? $"у {me}: {Unclear}" : Unclear))
+                queue.Unstick(q.Id);
             if (Card(q.Id)?.Quest.Options.FirstOrDefault(o => quests.Any(p => p.Id == o.Id)) is { } part)
                 _journalPart[q.Id] = part.Id;
             _journalItems[q.Id] = Math.Max(ItemsHave(c, SeenPart(q.Id)), _journalItems.TryGetValue(q.Id, out var had) ? had : 0);
@@ -394,7 +429,12 @@ public sealed partial class QuestBehavior
             _journalSeen.Remove(id);
             _journalPart.Remove(id);
             _journalItems.Remove(id);
-            queue.MarkAsked(c.World.Host.Name, id, done: !(gives && Card(id)?.CanRedo == true && kept || lost));
+            if (!_queueLinks.Contains(id))
+                continue;
+            var unclear = gives && Card(id)?.CanRedo == true && kept || lost;
+            queue.MarkAsked(me, id, done: !unclear);
+            if (unclear)
+                _unclear[id] = default;
         }
     }
 
@@ -419,6 +459,9 @@ public sealed partial class QuestBehavior
     private bool Finishing(int id)
         => _journalSeen.TryGetValue(id, out var gone) && gone is not null
            && (LostPaid(id) || Card(SeenPart(id)) is { Gives: true } or { NoTurnIn: true, FailOnDeath: not true, Quest.TimeLimit: 0 });
+
+    // Чем кончилось, скоро станет видно — ждём
+    private bool Pending(int id) => Finishing(id) || _unclear.ContainsKey(id);
 
     // Повторяемое, которое отдаёт монеты или вещи и засчитывается само: игра даёт его снова — просим один раз (у варианта
     // «одно из» повторяется его родитель)
@@ -556,7 +599,7 @@ public sealed partial class QuestBehavior
     {
         var run = _queueRun!;
         return run.Rank.Keys.Where(id => c.World.Quests?.Any(q => q.Id == id) != true && !run.Queue.IsStuck(id, c.Now)
-                                         && run.Queue.Asked(c.World.Host.Name, id) is null && !Finishing(id))
+                                         && !Finishing(id))
             .Select(id => Card(id)?.Quest).OfType<QuestInfo>().ToList();
     }
 
@@ -644,7 +687,7 @@ public sealed partial class QuestBehavior
             _queueIdleSince = null;
             return false;
         }
-        if (run.Rank.Keys.Any(Finishing))
+        if (run.Rank.Keys.Any(Pending))
         {
             Status = "очередь: жду — задание засчитывается само";
             _queueIdleSince = null;
@@ -851,6 +894,8 @@ public sealed partial class QuestBehavior
         _journalSeen.Clear();
         _journalPart.Clear();
         _journalItems.Clear();
+        _unclear.Clear();
+        _queueLinks = [];
         _byJournal.Clear();
         _whereOf.Clear();
         _unreadSince = null;

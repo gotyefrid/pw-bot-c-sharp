@@ -355,4 +355,36 @@ public class CharacterQueueSaveTests : IDisposable
 
     // Файл занят другой программой: прочитать можно, записать — нет
     private FileStream Busy() => new(FilePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+
+    // Другое окно зависло с занятым файлом: ждём его один раз на все очереди, недописанное всё равно уходит
+    [Fact]
+    public void Closing_waits_for_a_hung_window_only_once()
+    {
+        var queues = Launch().Queues;
+        var nicks = new[] { Nick, "Бета", "Гамма" };
+        foreach (var nick in nicks)
+            Add(queues.OfCharacter(Server, nick), 10);
+        using (Busy())
+            queues.OfCharacter(Server, "Гамма").Clear();
+        using var taken = new System.Threading.ManualResetEventSlim();
+        using var free = new System.Threading.ManualResetEventSlim();
+        var other = new System.Threading.Thread(() =>
+        {
+            using (new GroupFile(_folder).Lock())
+            {
+                taken.Set();
+                free.Wait();
+            }
+        });
+        other.Start();
+        taken.Wait();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        queues.Flush();
+        var seconds = clock.Elapsed.TotalSeconds;
+        free.Set();
+        other.Join();
+
+        Assert.InRange(seconds, 1, 4);
+        Assert.Empty(Launch().Queues.OfCharacter(Server, "Гамма").State.Rows);
+    }
 }
