@@ -70,6 +70,7 @@ public partial class QuestBehaviorTeamTests
     private int _waitMinutes = 10;
     private TeamScope _scope = TeamScope.Any;
     private bool _autoGather;
+    private QuestCategory? _category = new(103, "Основные");
     // Очередь группы (true — у ботов есть очереди, в группе действует очередь группы) и что ушло в Telegram
     private bool _queued;
     private readonly QuestQueues _queues = new();
@@ -113,7 +114,7 @@ public partial class QuestBehaviorTeamTests
             points[more.Key] = more.Value;
         var guide = new QuestGuide(_maps is null ? new GuidePoints(points) : GuidePoints.OfMaps(new() { ["world"] = points }, _maps))
         {
-            Card = id => _cardOf is not null ? _cardOf(id) : id == 1204 ? new QuestCard(KillMoths() with { GiverNpc = _queued ? Elder : 0 }) { Teamwork = _personal ? false : true, NeedPeriod = _cultivation }
+            Card = id => _cardOf is not null ? _cardOf(id) : id == 1204 ? new QuestCard(KillMoths() with { GiverNpc = _queued ? Elder : 0 }) { Teamwork = _personal ? false : true, NeedPeriod = _cultivation, Category = _category }
                 : id == Prologue().Id ? new QuestCard(Prologue()) : null,
             Chains = _chainsOf.TryGetValue(nick, out var own) ? own : _chains is null ? null : () => _chains,
             Queue = _queued ? new QuestQueue() : null,
@@ -1430,12 +1431,30 @@ public partial class QuestBehaviorTeamTests
         Assert.Contains(_members.SelectMany(m => m.Log), e => e.Message == "Группа 1: Собрано строк: 1 (сборы: Альфа, Бета)");
     }
 
+    // Ежедневное не ставит и группа — даже взятое: собрать нечего, стоп с названием категории
+    [Fact]
+    public void Queue_Group_AutoGather_OtherCategory_IsNotGathered()
+    {
+        var queue = GroupQueue();
+        (_autoGather, _category) = (true, new(100, "Ежедневные"));
+        Group(Roster);
+        Add("Альфа", 0x100, Spot);
+        Add("Бета", 0x200, Spot, quest: false);
+        foreach (var m in _members)
+            (m.World.QuestsDone, m.World.AvailableQuests) = ([], [KillMoths() with { GiverNpc = Elder }]);
+        for (var i = 0; i < 12; i++)
+            Round(1);
+
+        Assert.Empty(queue.State.Rows);
+        Assert.Equal("Очередь пуста. Собрать нечего; не взяты: категория «Ежедневные» — добавьте сами — 1", _team.Stopped("1"));
+    }
+
     // Повторяемое, которое выполняется при взятии, автосбор группы не ставит — покупали бы по кругу
     [Fact]
     public void Queue_Group_AutoGather_DoesNotBuyPaidInstant()
     {
         var trip = new QuestInfo(1310, "Рейс", 0, QuestGoals.Instant, 0, [], []) { GiverNpc = Elder };
-        _cardOf = id => id == 1310 ? new QuestCard(trip) { ByNpc = false, CanRedo = true, RecordsDone = false, WaitSeconds = 0, NeedMoney = 20000 } : null;
+        _cardOf = id => id == 1310 ? new QuestCard(trip) { ByNpc = false, CanRedo = true, RecordsDone = false, WaitSeconds = 0, NeedMoney = 20000, Category = _category } : null;
         var queue = GroupQueue();
         _autoGather = true;
         Group(Roster);

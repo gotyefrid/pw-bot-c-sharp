@@ -16,6 +16,8 @@ public class QuestAutoFillTests
     private static QuestInfo Q(int id, string name = "", int parent = 0, int goal = QuestGoals.Talk)
         => new(id, name.Length > 0 ? name : $"З{id}", parent, goal, 100, [], []) { GiverNpc = 100 };
 
+    private static readonly QuestCategory Main = new(103, "Основные");
+
     private static QuestPlan Plan(params QuestInfo[] quests)
         => new(quests.Select(q => new QuestPlanStep(QuestStepKind.Take, q, null, "")).ToList(), []);
 
@@ -72,7 +74,7 @@ public class QuestAutoFillTests
     {
         var chains = new QuestChains([new QuestLink(1, 0, [], 0, []), new QuestLink(2, 0, [1], 0, []), new QuestLink(3, 0, [1], 0, []),
             new QuestLink(4, 0, [2], 0, []), new QuestLink(5, 0, [3], 0, [])]);
-        var cards = new[] { Q(2), Q(3) }.ToDictionary(q => q.Id, q => new QuestCard(q) { ByNpc = true });
+        var cards = new[] { Q(2), Q(3) }.ToDictionary(q => q.Id, q => new QuestCard(q) { ByNpc = true, Category = Main });
         GatherFacts Facts(params QuestInfo[] taken) => new(new Notes.Tests.Fakes.FakeWorld().Snapshot(), taken, [Q(2), Q(3)],
             id => cards.TryGetValue(id, out var c) ? c : null, (_, _) => [], new QuestSettings { SkipNames = [] }, _ => QuestWhere.World,
             new QuestQueue(), chains, new HashSet<int>(taken.Select(t => t.Id).Append(1)));
@@ -93,7 +95,7 @@ public class QuestAutoFillTests
     {
         var hunt = Q(10, goal: QuestGoals.Parts) with { Options = [Q(11, parent: 10, goal: QuestGoals.Kill), Q(12, parent: 10, goal: QuestGoals.Kill)] };
         var exchange = Q(20, goal: QuestGoals.Parts) with { Options = [Q(21, parent: 20, goal: QuestGoals.Collect), Q(22, parent: 20, goal: QuestGoals.Instant)] };
-        var cards = new[] { hunt, exchange }.ToDictionary(q => q.Id, q => new QuestCard(q) { ByNpc = false });
+        var cards = new[] { hunt, exchange }.ToDictionary(q => q.Id, q => new QuestCard(q) { ByNpc = false, Category = Main });
         cards[12] = new QuestCard(hunt.Options[1]) { MinLevel = 100 };
 
         var fill = QuestAutoFill.Collect(new(new Notes.Tests.Fakes.FakeWorld().Snapshot(), [], [hunt, exchange],
@@ -113,7 +115,7 @@ public class QuestAutoFillTests
         const int old = 7458, now = 7464, giver = 12970, trader = 4447;
         QuestInfo Top(int id) => new(id, "Безумный камень", 0, QuestGoals.Parts, 0, [], []) { GiverNpc = giver };
         QuestInfo Give(int id) => new(id + 1, "Отдать", id, QuestGoals.Collect, trader, [], jade.VariantOf(id)!.Items.Select(t => new QuestTarget(t, 1, null)).ToList());
-        QuestCard? Card(int id) => id is old or now ? new QuestCard(Top(id)) { ByNpc = true, Parts = [Give(id)] }
+        QuestCard? Card(int id) => id is old or now ? new QuestCard(Top(id)) { ByNpc = true, Parts = [Give(id)], Category = Main }
             : id is old + 1 or now + 1 ? new QuestCard(Give(id - 1)) { ByNpc = true } : null;
         var points = new GuidePoints(new Dictionary<int, List<Position>> { [giver] = [new Position(80, 0, 0)], [trader] = [new Position(60, 0, 0)] });
         GatherFacts Facts(QuestQueue queue, params QuestInfo[] taken) => new(new Notes.Tests.Fakes.FakeWorld { Level = 81, Quests = [.. taken] }.Snapshot(), taken, [Top(now)],
@@ -137,7 +139,7 @@ public class QuestAutoFillTests
     {
         var chains = new QuestChains([new QuestLink(1, 0, [], 0, []), new QuestLink(2, 0, [1], 0, []) { Repurchase = true }]);
         QuestFill Collect(QuestInfo[] taken, params QuestInfo[] offers) => QuestAutoFill.Collect(new GatherFacts(new Notes.Tests.Fakes.FakeWorld().Snapshot(), taken, offers,
-            id => new QuestCard(Q(id)) { ByNpc = true }, (_, _) => [], new QuestSettings { SkipNames = [] }, _ => QuestWhere.World,
+            id => new QuestCard(Q(id)) { ByNpc = true, Category = Main }, (_, _) => [], new QuestSettings { SkipNames = [] }, _ => QuestWhere.World,
             new QuestQueue(), chains, new HashSet<int>(taken.Select(t => t.Id))));
 
         Assert.Equal([new QuestQueueRow(1, false)], Collect([], Q(1)).Rows);
@@ -145,6 +147,73 @@ public class QuestAutoFillTests
         Assert.Empty(fill.Rows);
         Assert.Equal((2, "повторная покупка за деньги"), (fill.Skipped.Single().Id, fill.Skipped.Single().Why));
         Assert.Contains(Collect([Q(2)]).Rows, r => r.Id == 2);
+    }
+
+    // Сбор: у задания id — раздел cat(id) (null — не прочитался); chain — цепочка по порядку
+    private static QuestFill Gather(Func<int, string?> cat, int[] taken, int[] offers, int[]? chain = null, int[]? done = null, string? elsewhere = null, int[]? queue = null)
+    {
+        var chains = chain is null ? null : new QuestChains(chain.Select((id, i) => new QuestLink(id, 0, i == 0 ? [] : [chain[i - 1]], 0, [])));
+        var world = new Notes.Tests.Fakes.FakeWorld { QuestsDone = (done ?? []).Select(id => new QuestDone(id, false)).ToList() };
+        var rows = new QuestQueue();
+        foreach (var id in queue ?? [])
+            rows.Add(id, false, r => [r.Id], i => $"{i}");
+        return QuestAutoFill.Collect(new GatherFacts(world.Snapshot(), taken.Select(id => Q(id)).ToList(), offers.Select(id => Q(id)).ToList(),
+            id => new QuestCard(Q(id)) { ByNpc = true, Category = new QuestCategory(id, cat(id)) }, (_, _) => [], new QuestSettings { SkipNames = [] },
+            id => $"З{id}" == elsewhere ? new QuestWhere("Нора", false) : QuestWhere.World, rows, chains, new HashSet<int>(taken.Concat(done ?? []))));
+    }
+
+    // Только «Престиж» («Уважение») и «Основные» («Оснв.») — и взятое, и то, что можно взять; остальное — с названием категории
+    [Theory]
+    [InlineData("Престиж", null)]
+    [InlineData("Уважение", null)]
+    [InlineData("Основные", null)]
+    [InlineData("Оснв.", null)]
+    [InlineData("Ежедневные", "категория «Ежедневные» — добавьте сами")]
+    [InlineData("Событие", "категория «Событие» — добавьте сами")]
+    [InlineData("Главная линия", "категория «Главная линия» — добавьте сами")]
+    [InlineData("Повторяется", "категория «Повторяется» — добавьте сами")]
+    [InlineData(null, "категория не прочиталась — добавьте сами")]
+    public void Only_two_categories_are_gathered(string? category, string? why)
+    {
+        foreach (var fill in new[] { Gather(_ => category, [], [10]), Gather(_ => category, [10], []) })
+        {
+            Assert.Equal(why is null ? [10] : Array.Empty<int>(), fill.Rows.Select(r => r.Id));
+            Assert.Equal(why, fill.Skipped.SingleOrDefault()?.Why);
+        }
+        Assert.Equal("категория не прочиталась — добавьте сами", QuestAutoFill.CategoryWhy(null));
+    }
+
+    // Цепочка со звеном чужой категории — отдельными строками до него; своя — одной строкой, сданное чужое не мешает
+    [Fact]
+    public void Chain_stops_before_link_of_other_category()
+    {
+        string? Cat(int id) => id == 4 ? "Ежедневные" : "Основные";
+
+        var cut = Gather(Cat, [], [2], chain: [1, 2, 3, 4, 5], done: [1]);
+        Assert.Equal([new QuestQueueRow(2, false), new QuestQueueRow(3, false)], cut.Rows);
+        Assert.Equal((4, "категория «Ежедневные» — добавьте сами"), (Assert.Single(cut.Skipped).Id, cut.Skipped[0].Why));
+        // Чужое сдано — остаток цепочки свой
+        Assert.Equal([new QuestQueueRow(5, true)], Gather(Cat, [], [5], chain: [1, 2, 3, 4, 5], done: [1, 2, 3, 4]).Rows);
+        // Чужое раньше задания, а сданным не записано (повторяемое) — только само задание
+        Assert.Equal([new QuestQueueRow(5, false)], Gather(Cat, [], [5], chain: [4, 5, 6]).Rows);
+        // Взято чужое звено — не ставим, цепочку от него не ведём
+        Assert.Empty(Gather(Cat, [4], [], chain: [4, 5]).Rows);
+        // До чужого своё звено в другой локации — останавливаемся на нём
+        var away = Gather(Cat, [], [1], chain: [1, 2, 3, 4], elsewhere: "З3");
+        Assert.Equal([1, 2], away.Rows.Select(r => r.Id));
+        Assert.Equal("другая локация: Нора", Assert.Single(away.Skipped).Why);
+        // Звено уже стоит в очереди — второй раз не ставим
+        Assert.Equal([2], Gather(Cat, [], [2], chain: [1, 2, 3, 4], done: [1], queue: [3]).Rows.Select(r => r.Id));
+    }
+
+    // Группа: у одного дальше чужая категория — цепочкой строка не ставится никому
+    [Fact]
+    public void Merge_split_chain_is_split_for_all()
+    {
+        MemberFill Fill(string nick, params int[] split) => new(nick, 10, new QuestFill([new QuestQueueRow(1, split.Length == 0)], []) { Split = split });
+
+        Assert.Equal([new QuestQueueRow(1, false)], QuestAutoFill.Merge([Fill("Альфа"), Fill("Бета", 1)], Notes.Core.Brain.Team.TeamScope.Any, id => new QuestCard(Q(id))).Rows);
+        Assert.Equal([new QuestQueueRow(1, true)], QuestAutoFill.Merge([Fill("Альфа"), Fill("Бета")], Notes.Core.Brain.Team.TeamScope.Any, id => new QuestCard(Q(id))).Rows);
     }
 
     // Ошибка фонового сбора — в итоге автосбора, а не прошлый итог

@@ -78,7 +78,7 @@ public class QuestBehaviorQueueTests
     private QuestInfo Talk(int id, uint giver, bool canRedo = false)
     {
         var q = new QuestInfo(id, $"Задание {id}", 0, QuestGoals.Talk, giver, [], []) { GiverNpc = giver };
-        _cards[id] = new QuestCard(q) { ByNpc = true, CanRedo = canRedo, RecordsDone = true };
+        _cards[id] = new QuestCard(q) { ByNpc = true, CanRedo = canRedo, RecordsDone = true, Category = new QuestCategory(103, "Основные") };
         return q;
     }
 
@@ -440,7 +440,7 @@ public class QuestBehaviorQueueTests
     private void AddTrip(bool? canRedo = true)
     {
         var q = new QuestInfo(77, "Рейс", 0, QuestGoals.Instant, 0, [], []) { GiverNpc = Elder };
-        _cards[77] = new QuestCard(q) { ByNpc = false, CanRedo = canRedo, RecordsDone = false, WaitSeconds = 0, NeedMoney = 20000 };
+        _cards[77] = new QuestCard(q) { ByNpc = false, CanRedo = canRedo, RecordsDone = false, WaitSeconds = 0, NeedMoney = 20000, Category = new QuestCategory(103, "Основные") };
         _world.Money = 100000;
         _world.QuestsDone = [];
         AddNpc(0x801000FD, Elder, "Старейшина", 2);
@@ -830,7 +830,7 @@ public class QuestBehaviorQueueTests
     {
         _settings.Quests.AutoGather = true;
         var escort = new QuestInfo(800, "Проводить купца", 0, 9, Elder, [], []) { GiverNpc = Elder };
-        _cards[800] = new QuestCard(escort) { ByNpc = true };
+        _cards[800] = new QuestCard(escort) { ByNpc = true, Category = new QuestCategory(103, "Основные") };
         _world.AvailableQuests = [escort];
         Talk(10, Elder);
         Add(10);
