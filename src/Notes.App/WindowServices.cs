@@ -1,4 +1,5 @@
 using System;
+using Notes.Core.Brain;
 using Notes.Core.Brain.Group;
 using Notes.Core.Notify;
 using Notes.Core.Settings;
@@ -19,6 +20,8 @@ public sealed class WindowServices : IDisposable
         // Состав групп — табло сторожей пати (одно на процесс); правка книги доходит до них сразу
         GroupBoard.Shared.SetGroups(Groups.Groups);
         Groups.Changed += () => GroupBoard.Shared.SetGroups(Groups.Groups);
+        // После табло: группу распустили — боты узнают об этом раньше, чем пропадёт её очередь
+        QuestQueues.Shared.Keep(Groups);
     }
 
     /// <summary>Папка бота.</summary>
@@ -26,7 +29,7 @@ public sealed class WindowServices : IDisposable
 
     public AppSettings Settings { get; }
 
-    /// <summary>Группы окна: состав, лидеры, «ждать вылетевшего». Правит окно (в своём потоке), читают все.</summary>
+    /// <summary>Группы окна: состав, лидеры, «ждать вылетевшего». Правит окно (в своём потоке), строки очереди — и боты; читают все.</summary>
     public GroupBook Groups { get; }
 
     public TelegramSender Telegram { get; } = new();

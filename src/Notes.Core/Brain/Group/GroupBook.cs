@@ -239,6 +239,21 @@ public sealed class GroupBook
         }
     }
 
+    /// <summary>
+    /// Сохранить строки очереди группы (зовёт сама очередь при каждой правке, в том числе из потока бота). <see cref="Changed"/> не
+    /// зовётся: состав и настройки группы те же.
+    /// </summary>
+    public void SaveQueue(int id, IReadOnlyList<QuestQueueRow> rows)
+    {
+        lock (_lock)
+        {
+            if (_groups.FirstOrDefault(g => g.Id == id) is not { } group || group.Queue.SequenceEqual(rows))
+                return;
+            group.Queue = [.. rows];
+            Save();
+        }
+    }
+
     /// <summary>Включить или выключить «возвращать лидерство само» у группы.</summary>
     public GroupChange SetKeepLeader(int id, bool on)
     {
@@ -263,10 +278,15 @@ public sealed class GroupBook
     // Под замком: сохранить и сказать «изменилось» (событие — уже вне замка не получится, но подписчики только копируют состав)
     private GroupChange Done(string text, IReadOnlyList<string> left, int id, bool disbanded = false)
     {
-        if (_file?.TrySave(_groups) is { } problem)
-            SaveFailed?.Invoke($"Не удалось сохранить группы: {problem}");
+        Save();
         Changed?.Invoke();
         return new GroupChange(true, text, left, id, disbanded);
+    }
+
+    private void Save()
+    {
+        if (_file?.TrySave(_groups) is { } problem)
+            SaveFailed?.Invoke($"Не удалось сохранить группы: {problem}");
     }
 
     private static bool Has(GroupInfo g, string nick) => g.Members.Any(m => Same(m, nick));

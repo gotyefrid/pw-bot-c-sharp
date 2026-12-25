@@ -170,6 +170,13 @@ public sealed partial class QuestBehavior
         {
             var row = state.Rows[i];
             var variants = prepared?.Invoke(row.Id);
+            // Строка из прошлого запуска, а такого задания в игре больше нет
+            if (variants is null && chains?.Exists(row.Id) == false && Card(row.Id) is null)
+            {
+                queue.Complete(row, done: false);
+                c.Log.Warning($"Очередь: задания {row.Id} в игре нет — строку убираю");
+                continue;
+            }
             var path = variants is null && row.Chain && chains is not null ? chains.Path(row.Id, w.Host.Class, chosen) : null;
             // В группе у задания «только это» номера звеньев — по цепочке до него; игра не даёт его без предыдущих (или одно из них
             // уже взято) — дотягивают через них

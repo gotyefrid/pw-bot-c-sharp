@@ -4,6 +4,8 @@ using System.IO;
 using System.Linq;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
+using Newtonsoft.Json.Linq;
+using Notes.Core.Brain;
 using Notes.Core.Brain.Team;
 
 namespace Notes.Core.Settings;
@@ -35,6 +37,28 @@ public sealed class GroupInfo
     /// <summary>Очередь группы кончилась — собрать новую автоматически (<see cref="Brain.QuestAutoFill.Merge"/>); выключено — встать.</summary>
     public bool AutoGather { get; set; }
 
+    /// <summary>
+    /// Очередь заданий группы: только выбор игрока — строки по порядку и «вся цепочка / только это». Что сделано и что застряло, бот
+    /// каждый раз выводит из игры.
+    /// </summary>
+    [JsonConverter(typeof(QueueConverter))]
+    public List<QuestQueueRow> Queue { get; set; } = [];
+
+    // Читает терпимо: негодная строка — мимо, а не весь groups.json в .bad
+    private sealed class QueueConverter : JsonConverter<List<QuestQueueRow>>
+    {
+        public override bool CanWrite => false;
+
+        public override void WriteJson(JsonWriter writer, List<QuestQueueRow>? value, JsonSerializer serializer) => throw new NotSupportedException();
+
+        public override List<QuestQueueRow> ReadJson(JsonReader reader, Type objectType, List<QuestQueueRow>? existingValue, bool hasExistingValue, JsonSerializer serializer)
+            => (JToken.ReadFrom(reader) as JArray ?? []).OfType<JObject>()
+                .Select(row => new QuestQueueRow(
+                    row.GetValue("Id", StringComparison.OrdinalIgnoreCase) is JValue { Type: JTokenType.Integer } id && int.TryParse(id.ToString(), out var number) ? number : 0,
+                    row.GetValue("Chain", StringComparison.OrdinalIgnoreCase) is not JValue { Value: false }))
+                .Where(row => row.Id > 0).GroupBy(row => row.Id).Select(same => same.First()).ToList();
+    }
+
     // Пишет словом (Common); читает терпимо: незнакомое слово или не то значение — «любые», а не весь groups.json в .bad
     private sealed class ScopeConverter : StringEnumConverter
     {
@@ -56,7 +80,7 @@ public sealed class GroupInfo
     public GroupInfo Copy() => new()
     {
         Id = Id, Server = Server, Members = [.. Members], WaitMinutes = WaitMinutes, KeepLeader = KeepLeader, GatherRadius = GatherRadius,
-        ReviveWaitSeconds = ReviveWaitSeconds, Scope = Scope, AutoGather = AutoGather,
+        ReviveWaitSeconds = ReviveWaitSeconds, Scope = Scope, AutoGather = AutoGather, Queue = [.. Queue],
     };
 }
 

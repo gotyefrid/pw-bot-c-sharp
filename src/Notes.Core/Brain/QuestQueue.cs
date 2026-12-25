@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using Notes.Core.Brain.Group;
 using Notes.Core.Brain.Quests;
 using Notes.Core.Control;
 using Notes.Core.World;
@@ -42,9 +43,11 @@ public sealed record QuestStuck(string Why, DateTime? Until, int Tries)
 /// меняются целиком (<see cref="State"/>), звенья цепочек не хранятся — их каждый раз считает <see cref="QuestChains.Path"/> по сданным,
 /// поэтому состав строки сам меняется по мере сдачи. Рядом — что застряло (по номеру звена), заметки бота по строкам («ждёт выбора
 /// игрока», «ждёт уровня») и счётчик сделанного: их видят страница и агент. Живёт, пока открыто окно (<see cref="QuestQueues.Shared"/>):
-/// переживает «Стоп → Старт», перезапуск окна — нет.
+/// переживает «Стоп → Старт». Перезапуск окна переживают только строки и только у очереди группы (<see cref="QuestQueues.Keep"/>).
 /// </summary>
-public sealed class QuestQueue
+/// <param name="rows">Строки, сохранённые в прошлый раз.</param>
+/// <param name="changed">Строки изменились (зовётся под замком очереди, поэтому по порядку правок) — сохранить.</param>
+public sealed class QuestQueue(IReadOnlyList<QuestQueueRow>? rows = null, Action<QuestQueue>? changed = null)
 {
     /// <summary>Застряло столько раз — дальше только по «Повторить».</summary>
     public const int StuckTries = 3;
@@ -53,7 +56,7 @@ public sealed class QuestQueue
     public static readonly TimeSpan StuckRetry = TimeSpan.FromMinutes(5);
 
     private readonly object _gate = new();
-    private QuestQueueState _state = QuestQueueState.Empty;
+    private QuestQueueState _state = QuestQueueState.Empty with { Rows = rows ?? [] };
     private readonly ConcurrentDictionary<int, QuestStuck> _stuck = new();
     private readonly ConcurrentDictionary<int, byte> _doneOnce = new();
     private readonly ConcurrentDictionary<(string Nick, int Id), bool> _asked = new();
@@ -316,7 +319,10 @@ public sealed class QuestQueue
     }
 
     private void Set(IReadOnlyList<QuestQueueRow> rows, bool edit = true)
-        => Volatile.Write(ref _state, new QuestQueueState(rows, State.Version + 1) { Edits = State.Edits + (edit ? 1 : 0) });
+    {
+        Volatile.Write(ref _state, new QuestQueueState(rows, State.Version + 1) { Edits = State.Edits + (edit ? 1 : 0) });
+        changed?.Invoke(this);
+    }
 
     private static string Plural(int n) => (n % 10, n % 100) switch
     {
@@ -385,6 +391,40 @@ public sealed class QuestQueues
     /// <summary>Очередь персонажа: сервер и ник (одинаковые ники на разных серверах — разные персонажи, номера заданий у серверов свои).</summary>
     public QuestQueue OfCharacter(string server, string nick) => Of($"{server}/{QuestPageFor.NickPrefix}{nick.Trim()}");
 
-    /// <summary>Очередь группы по её ключу (номер в книге групп; у разных серверов группы разные).</summary>
-    public QuestQueue OfGroup(string group) => Of($"{QuestPageFor.GroupPrefix}{group.Trim()}");
+    /// <summary>
+    /// Очередь группы по её ключу (номер в книге групп; у разных серверов группы разные). Группы нет в книге — пустая и ничья: новой
+    /// группе с тем же номером не достанется.
+    /// </summary>
+    public QuestQueue OfGroup(string group)
+        => !_kept ? Of(GroupKey(group)) : _queues.TryGetValue(GroupKey(group), out var queue) ? queue : new QuestQueue();
+
+    private volatile bool _kept;
+
+    private static string GroupKey(string group) => $"{QuestPageFor.GroupPrefix}{group.Trim()}";
+
+    /// <summary>
+    /// Хранить очереди групп в книге (<see cref="GroupInfo.Queue"/> в groups.json): сохранённые — сразу на месте, каждая правка строк
+    /// сразу в файле, группы не стало — нет и её очереди.
+    /// </summary>
+    public void Keep(GroupBook book)
+    {
+        Sync();
+        _kept = true;
+        book.Changed += Sync;
+
+        void Sync()
+        {
+            var groups = book.Groups;
+            var keys = groups.Select(g => GroupKey(g.Id.ToString())).ToHashSet();
+            foreach (var gone in _queues.Keys.Where(k => k.StartsWith(QuestPageFor.GroupPrefix, StringComparison.Ordinal) && !keys.Contains(k)).ToList())
+                _queues.TryRemove(gone, out _);
+            foreach (var g in groups)
+                _queues.GetOrAdd(GroupKey(g.Id.ToString()), key => new QuestQueue(g.Queue, queue =>
+                {
+                    // Очередь распущенной группы (бот ещё держит её до следующего хода) в новую группу с тем же номером не пишет
+                    if (_queues.TryGetValue(key, out var now) && ReferenceEquals(now, queue))
+                        book.SaveQueue(g.Id, queue.State.Rows);
+                }));
+        }
+    }
 }

@@ -1128,6 +1128,19 @@ public partial class QuestBehaviorTeamTests
         m.World.QuestsDone = [new QuestDone(id, false)];
     }
 
+    // Строка из прошлого запуска, а такого задания в игре больше нет: убирается с записью в лог и не в счёт сделанного, остальные — в работе
+    [Fact]
+    public void Queue_Group_RowOfUnknownQuest_IsDroppedOthersStay()
+    {
+        _chains = new QuestChains([new QuestLink(1204, 0, [], 0, [])]);
+        var queue = GroupQueue(999, 1204);
+        var alpha = Add("Альфа", 0x100, Spot);
+        Round();
+
+        Assert.Equal((1204, 0), (queue.State.Rows.Single().Id, queue.DoneCount));
+        Assert.Contains(alpha.Log, e => e.Message.Contains("задания 999 в игре нет"));
+    }
+
     // Строка закрывается, когда в ней никому больше нечего делать: сдал один — строка ждёт второго
     // «Рейс» (1310) — повторная покупка: строка всей цепочкой закрывается после самого задания, «Рейс» не берут, хотя игра его предлагает
     [Fact]
