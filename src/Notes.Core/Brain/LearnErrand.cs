@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Brain.Follow;
+using Notes.Core.Brain.Team;
 using Notes.Core.Logging;
 using Notes.Core.Travel;
 using Notes.Core.World;
@@ -24,6 +25,8 @@ namespace Notes.Core.Brain;
 /// запасом на дорогу (<see cref="RoadMoney"/>).</para>
 /// <para>У режима есть «дом» (<paramref name="home"/>, «Бить мобов») — ходим только по своей карте и возвращаемся сами: дороги домой с
 /// другой карты у режима нет.</para>
+/// <para>В группе (<see cref="City"/>) идём вместе со всеми: учителя — только из города группы; здесь больше учить некому — ждём
+/// (<see cref="Waiting"/>), следующий город или конец (<see cref="Conclude"/>) скажет табло.</para>
 /// </summary>
 public sealed class LearnErrand(Func<BrainContext, Spot?>? home)
 {
@@ -38,6 +41,8 @@ public sealed class LearnErrand(Func<BrainContext, Spot?>? home)
     // Окно закрывается не сразу, а задания при открытом решили бы, что делать нечего
     private static readonly TimeSpan CloseWait = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan CloseAgain = TimeSpan.FromSeconds(1);
+    /// <summary>В группе ждут все — молчащего учителя терпим меньше.</summary>
+    public static readonly TimeSpan GroupSilentLimit = TimeSpan.FromMinutes(5);
     public const int RefusedInRow = 3;
     public const int MaxDeaths = 3;
     /// <summary>Столько походов на ступень могут кончиться ничем: дальше — до следующей.</summary>
@@ -92,6 +97,15 @@ public sealed class LearnErrand(Func<BrainContext, Spot?>? home)
 
     public string? Status { get; private set; }
 
+    /// <summary>Город группы (карта, место): учителя — только оттуда. null — один, учителя любые.</summary>
+    public Func<int, Position, bool>? City { get; set; }
+
+    /// <summary>В группе: в этом городе учить больше некому, а в другом есть кому.</summary>
+    public bool Waiting { get; private set; }
+
+    /// <summary>Сколько выучил в этом (или последнем) походе.</summary>
+    public int Learned => _learned;
+
     /// <summary>Ступень закрыта: итог прочитан, пустые походы — с нуля.</summary>
     public void Forget() => (Result, _empty, RoadMoney) = (null, 0, 0);
 
@@ -102,7 +116,7 @@ public sealed class LearnErrand(Func<BrainContext, Spot?>? home)
     public bool Tick(BrainContext c, IReadOnlyList<SkillTeacher> teachers, Func<IReadOnlyCollection<int>, DevelopBehavior.SkillStep?> next,
         Func<IReadOnlyCollection<int>> ready, Action<int> refused)
     {
-        Status = null;
+        (Status, Waiting) = (null, false);
         _next = next;
         var w = c.World;
         var attacked = c.Aggressor is not null;
@@ -163,7 +177,11 @@ public sealed class LearnErrand(Func<BrainContext, Spot?>? home)
             }
             return Finish(c, why.Length > 0 ? why : $"выучил {_learned}", problem: why.Length > 0 && _learned == 0);
         }
-        var teacher = _teacher!;
+        if (_teacher is not { } teacher)
+        {
+            Waiting = true;
+            return false;
+        }
 
         if (w.Npcs.Any(n => n.Kind == NpcKind.Npc && n.Tid == teacher.Tid && n.Offset.Direct <= SellBehavior.VendorRange))
         {
@@ -231,7 +249,23 @@ public sealed class LearnErrand(Func<BrainContext, Spot?>? home)
         _door = default;
     }
 
-    // Выбрать учителя и место: null — выбран; пусто — учить больше нечего; иначе — почему идти некуда
+    /// <summary>У кого можно учиться сейчас: учителя, до мест которых есть дорога; в походе — без мест, где не вышло.</summary>
+    public IReadOnlyList<LearnPlace> Places(BrainContext c, IReadOnlyList<SkillTeacher> teachers, IReadOnlyCollection<int> ready)
+        => teachers.SelectMany(t => t.Places.Select(p => (Teacher: t, Place: p)))
+            .Where(x => !_started || !_missed.Contains((x.Teacher.Tid, x.Place.Map, x.Place.At)) && !_shut.Contains(x.Place.Map))
+            .Select(x => new LearnPlace(x.Teacher.Name, x.Place.Map, x.Place.At, ready.Count(x.Teacher.Skills.Contains)))
+            .Where(p => p.Count > 0 && (p.Map == Here(c.World) || c.MapWay.Reaches(c.World, p.Map))).ToList();
+
+    /// <summary>Какое из мест быстрее: на этой карте — по времени пути; на другой время не посчитать — у которой ближе дверь.</summary>
+    public static LearnPlace Quickest(BrainContext c, IReadOnlyList<LearnPlace> places)
+    {
+        var (w, here) = (c.World, Here(c.World));
+        var near = places.Where(p => p.Map == here).ToList();
+        return near.Count > 0 ? near.First(p => p.At == c.Teleport.Quickest(c, near.Select(x => x.At).ToList()).At)
+            : places.OrderBy(p => c.MapWay.Maps.Door(here, p.Map, w.Host.Position, w.Host.Level)?.Center.HorizontalDistanceTo(w.Host.Position) ?? 0).First();
+    }
+
+    // Выбрать учителя и место: null — выбран (или ждём группу: в её городе учить некому); пусто — учить больше нечего; иначе — почему идти некуда
     private string? Choose(BrainContext c, IReadOnlyList<SkillTeacher> teachers, IReadOnlyCollection<int> ready)
     {
         var w = c.World;
@@ -250,12 +284,13 @@ public sealed class LearnErrand(Func<BrainContext, Spot?>? home)
             return home is null ? $"учитель на карте «{name}», а перехода туда отсюда не знаю"
                 : $"учитель на карте «{name}», а в этом режиме бот оттуда не вернётся — сходите сами или включите «Выполнение квестов»";
         }
+        if (City is { } city)
+            maps = maps.Where(x => city(x.Place.Map, x.Place.At)).ToList();
+        if (maps.Count == 0)
+            return null;
         var best = maps.Where(x => x.Count == maps.Max(m => m.Count)).ToList();
-        var near = best.Where(x => x.Place.Map == here).ToList();
-        // На другой карте время пути не посчитать — ближайшая дверь
-        var pick = near.Count > 0
-            ? c.Teleport.Quickest(c, near.Select(x => x.Place.At).ToList()).At is var at ? near.First(x => x.Place.At == at) : near[0]
-            : best.OrderBy(x => c.MapWay.Maps.Door(here, x.Place.Map, w.Host.Position, w.Host.Level)?.Center.HorizontalDistanceTo(w.Host.Position) ?? 0).First();
+        var to = Quickest(c, best.Select(x => new LearnPlace(x.Teacher.Name, x.Place.Map, x.Place.At, x.Count)).ToList());
+        var pick = best.First(x => (x.Place.Map, x.Place.At) == (to.Map, to.At));
         (_teacher, _place) = (pick.Teacher, pick.Place);
         c.Log.Info($"Скиллы: пора учиться, доступно {ready.Count} — иду к {pick.Teacher.Name}"
                    + (pick.Place.Map == here ? $" ({pick.Place.At.HorizontalDistanceTo(w.Host.Position):0} м)" : $" на карту «{c.MapWay.Maps.Name(pick.Place.Map)}»"));
@@ -299,7 +334,7 @@ public sealed class LearnErrand(Func<BrainContext, Spot?>? home)
                 Close(c);
                 _silentSince ??= c.Now;
                 _pauseUntil = c.Now + TalkPause;
-                if (c.Now - _silentSince < SilentLimit)
+                if (c.Now - _silentSince < (City is null ? SilentLimit : GroupSilentLimit))
                     return true;
                 if (_learned == 0 && ++_empty >= MaxEmpty)
                     return Finish(c, $"{_teacher!.Name} так и не ответил", problem: true);
@@ -342,6 +377,20 @@ public sealed class LearnErrand(Func<BrainContext, Spot?>? home)
             Close(c);
         }
         Leave();
+    }
+
+    /// <summary>
+    /// Группа закончила учёбу, а этот поход ещё идёт (<paramref name="why"/> — что сорвалось; null — ничего): что выучил — то выучил;
+    /// ничего — поход пустой, учёба остаётся наступившей.
+    /// </summary>
+    public void Conclude(BrainContext c, string? why)
+    {
+        Interrupt(c);
+        why = why is null ? "" : $"учёба группы сорвалась: {why}";
+        if (_learned > 0)
+            Finish(c, $"выучил {_learned}{(why.Length > 0 ? $"; {why}" : "")}", problem: false);
+        else if (++_empty >= MaxEmpty)
+            Finish(c, $"второй поход без толку{(why.Length > 0 ? $"; {why}" : "")}", problem: true);
     }
 
     /// <summary>Перс погиб (раз на смерть): смерти за поход считаем.</summary>

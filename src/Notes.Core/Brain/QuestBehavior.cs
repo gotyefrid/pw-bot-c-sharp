@@ -312,6 +312,9 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     private bool _groupHolds;
     // Группа ждёт выпавших: начатый шаг доделан, новый не начинаем — стоим у последнего NPC группы
     private TeamHold? _hold;
+    // Группа идёт учиться (TeamBoard.Trip); о какой сорвавшейся учёбе уже написали
+    private LearnTrip? _trip;
+    private string? _learnTold;
     // К последнему NPC группы — не дальше этого, м; дальше — ждём на месте
     private const float LastNpcRange = 300f;
     // На этом ходу факты на табло уже клали (Tick дошёл до Team): нет — кладёт Observe (разговор с NPC, ждём ответа)
@@ -425,6 +428,11 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             // ждём и помогаем
             if (step is null || (step.Kind == QuestStepKind.Do && task.Phase == TeamPhase.Gather))
                 return Accompany(c, task);
+        }
+        else if (_trip is { } trip)
+        {
+            _report = BuildReport(c, plan, null);
+            return WaitLearn(c, trip);
         }
         else if (_hold is { } hold)
         {
@@ -1359,7 +1367,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     {
         var me = c.World.Host.Name;
         _teamTicked = true;
-        (_groupWaits, _groupHolds, _hold, _stonesWait) = ([], false, null, null);
+        (_groupWaits, _groupHolds, _hold, _trip, _stonesWait) = ([], false, null, null, null);
         c.InTeamStep = false;
         if (_team is null || plan is null || c.World.Quests is null || me.Length == 0)
             return _task = null;
@@ -1371,7 +1379,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         var facts = QuestFacts.Of(c.World, QuestFacts.Firsts(plan, _guide.Prepared, c.World.Quests), s => CanDo(c, s), _refusedCodes, held,
             TeamCard, Status ?? _doing,
             run is null ? null : q => QueueLink(c, q) is { } link ? (run.Rank[link], run.LinkAt[link]) : null, _guide.Prepared, s => StonesFor(c, s)?.ReadyAt)
-            with { Digging = _mineId, NothingToDig = _nothingToDig, AtEdge = _atEdge, Guarded = _guardedTime is { } g && c.Now - g.Last < DigLimit, Errand = c.Errand ?? (run is not null && _unreadSince is not null ? Unread : null), Fighting = c.Fight.Phase == FightPhase.Fighting, Revives = c.Settings.PartyHeal.Revive, Flushing = run is not null && _flushing, Rows = run?.Held ?? [], Links = run?.Links, Edits = run?.Edits, RowIds = run?.RowIds,
+            with { Learn = c.Learn, Digging = _mineId, NothingToDig = _nothingToDig, AtEdge = _atEdge, Guarded = _guardedTime is { } g && c.Now - g.Last < DigLimit, Errand = c.Errand ?? (run is not null && _unreadSince is not null ? Unread : null), Fighting = c.Fight.Phase == FightPhase.Fighting, Revives = c.Settings.PartyHeal.Revive, Flushing = run is not null && _flushing, Rows = run?.Held ?? [], Links = run?.Links, Edits = run?.Edits, RowIds = run?.RowIds,
                 Choices = run?.Choices ?? new Dictionary<int, string>() };
         // Журнал сменился после плана (сдал или взял у NPC, план — на следующем ходу): шаги старого плана с новым журналом врут — сданное
         // выглядит «сдать, а не может», и группа откладывала строку у всех и уходила к другой, пока остальные ещё не сдали. Шаги и
@@ -1426,6 +1434,14 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             return _task = null;
         }
         _hold = task is null ? _team.Hold(group) : null;
+        _trip = task is null ? _team.Trip(group, c.Now) : null;
+        // Куда идти всем, решает первый, кто спросил, — по своему времени пути
+        if (_trip is { City: null, Choices.Count: > 0 } choosing)
+            _trip = _team.ChooseCity(choosing, LearnErrand.Quickest(c, choosing.Choices));
+        var failed = _team.LearnFailed(group, c.Now)?.Why;
+        if (failed is not null && failed != _learnTold)
+            c.Log.Warning($"Группа {group}: учёба сорвалась — {failed}; снова не раньше чем через {TeamBoard.LearnPause.TotalMinutes:0} мин");
+        _learnTold = failed;
         var uncommon = _team.Uncommon(group);
         if (uncommon.Count > 0 && _uncommonTold != group)
         {
@@ -1450,7 +1466,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             c.Log.Info($"Группа {group}: {why}");
         _blockedTold = blocked.Select(b => b.Why).ToHashSet();
 
-        var line = task is null ? _hold is { } hold ? hold.Joining ? $"жду, пока все войдут в задания: {string.Join(", ", hold.Lost.Select(l => l.Nick))}"
+        var line = task is null ? _trip is { } trip ? trip.Text : _hold is { } hold ? hold.Joining ? $"жду, пока все войдут в задания: {string.Join(", ", hold.Lost.Select(l => l.Nick))}"
                 : $"жду выпавших: {hold.Names} — новый шаг не начинаю, жду до {hold.Until.ToLocalTime():HH:mm}"
             : onlyUncommon ? $"общего шага нет — не общие задания ({uncommon.Count}) группа не делает, в одиночку тоже"
             : _groupHolds ? "общего шага нет — задание ждёт, пока его смогут все; его в одиночку не делаю" : null
@@ -1552,6 +1568,20 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         var gather = _groups?.GatherRadiusOf(_task?.Group ?? _groups.GroupOf(c.World.Host.Name)) ?? GroupBook.DefaultGather;
         if (hold.At is { } at && at.HorizontalDistanceTo(here) is var far && far > gather && far <= LastNpcRange)
             return DriveWalk.To(c, at, new DriveOptions { Tolerance = gather / 2f, What = "последнему NPC группы" });
+        DriveWalk.Forget(c);
+        return true;
+    }
+
+    // Группа учится: кому пора — ведёт развитие (оно раньше заданий), остальные — в тот же город и ждут там; напали на своего — помогаем
+    private bool WaitLearn(BrainContext c, LearnTrip trip)
+    {
+        _hunting = false;
+        Status = $"группа: {trip.Text}";
+        if (Hitting(c) is { } hit)
+            return Strike(c, hit, FightRank.Together);
+        var gather = _groups?.GatherRadiusOf(trip.Group) ?? GroupBook.DefaultGather;
+        if (trip.City is { } city && (LearnErrand.Here(c.World) != city.Map || city.At.HorizontalDistanceTo(c.World.Host.Position) > gather))
+            return DriveWalk.To(c, city.At, new DriveOptions { Tolerance = gather / 2f, What = $"учителям ({city.Name})", Map = city.Map });
         DriveWalk.Forget(c);
         return true;
     }
@@ -2370,7 +2400,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         _roomWait = null;
         _later.Clear();
         (_rules, _report, _gameRefused) = (null, null, []);
-        (_refusedCodes, _teamLine, _task, _mates, _facts, _groupWaits, _groupHolds, _hold) = (new Dictionary<int, uint>(), null, null, [], null, [], false, null);
+        (_refusedCodes, _teamLine, _task, _mates, _facts, _groupWaits, _groupHolds, _hold, _trip, _learnTold) = (new Dictionary<int, uint>(), null, null, [], null, [], false, null, null, null);
         (_uncommonTold, _stonesWait, _stonesFrom) = (null, null, null);
         _cards.Clear();
         _credit.Clear();

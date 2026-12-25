@@ -108,6 +108,9 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
     /// <summary>Ушёл по своему делу («занят: иду за банками»; <see cref="BrainContext.Errand"/>): группа ждёт его, как выпавшего.</summary>
     public string? Errand { get; init; }
 
+    /// <summary>Пора учиться у учителя, и есть на что; null — нет.</summary>
+    public LearnNeed? Learn { get; init; }
+
     /// <summary>Причина <see cref="Errand"/>: игра ещё грузит список заданий (вход в мир) — что у него сделано, он не знает.</summary>
     public const string Unread = "жду список заданий игры";
 

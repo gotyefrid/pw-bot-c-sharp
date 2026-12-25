@@ -56,12 +56,14 @@ public static class TeamJson
         var task = team.Current(group);
         var hold = team.Hold(group);
         var lost = team.Lost(group).Select(l => l.Reviving(reviver?.Invoke(l.Nick))).ToList();
+        var trip = team.Trip(group, now);
         var stopped = team.Stopped(group);
         // Начатые группой — как у бота: доводит, не «не общие»
         var choice = facts.Count >= 2 ? TeamPlanner.Choose(facts, scope, team.Started(group), groupQueue is not null) : null;
         var uncommon = choice?.Uncommon ?? [];
-        var step = task?.Candidate ?? (hold is null ? choice?.Step : null);
+        var step = task?.Candidate ?? (hold is null && trip is null ? choice?.Step : null);
         var (state, phase) = task is not null ? (task.Phase == TeamPhase.Gather ? "gather" : "work", task.PhaseText)
+            : trip is not null ? ("learn", trip.Text)
             : hold is { Joining: true } ? ("hold", "ждём, пока все войдут в задания — шаг не начинаем")
             : hold is not null ? ("hold", $"ждём выпавших до {hold.Until.ToLocalTime():HH:mm} — новый шаг не начинаем")
             : live.Count < 2 && stopped is not null ? ("stopped", $"группа остановлена: {stopped}")

@@ -161,13 +161,13 @@ public static class BotModes
                                                        && team.Of(groups.Members(group).Select(m => m.Nick), c.Now).Count >= 2);
         return new BotBrain(context,
             [new PartyKeeperBehavior(leaders, groups), new DeathReturnBehavior(reviveOnly: c => GroupOf(c).Length > 0, revival: revival),
-             new SurvivalBehavior(), heal, new PartyBuffBehavior(), new RepairBehavior(_ => null, _ => null, bagOnly: true), new UselessCastBehavior(), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(pauseAfterFailedSummon: PetPause), new MeditationBehavior(), new TicketBehavior(), new StashBehavior(), new SellBehavior(), new PotionStockBehavior(), new WearBestBehavior(), new DevelopBehavior(stay: NotFromGroup(groups)),
+             new SurvivalBehavior(), heal, new PartyBuffBehavior(), new RepairBehavior(_ => null, _ => null, bagOnly: true), new UselessCastBehavior(), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(pauseAfterFailedSummon: PetPause), new MeditationBehavior(), new TicketBehavior(), new StashBehavior(), new SellBehavior(), new PotionStockBehavior(), new WearBestBehavior(), new DevelopBehavior(team: team, groups: groups),
              new CombatBehavior(defendOnly: true), new LootBehavior(),
              new GameDialogBehavior(), quests],
             main: quests);
     }
 
-    // Участник группы один к учителю не уходит: группа осталась бы без него
+    // «Бить мобов»: участник группы один к учителю не уходит — группа осталась бы без него, а общих шагов, между которыми идти всем, у режима нет
     private static Func<BrainContext, string?> NotFromGroup(GroupBoard groups)
         => c => groups.GroupOf(c.World.Host.Name).Length > 0 ? "в группе к учителю не хожу — чтобы учиться, уберите персонажа из группы" : null;
 

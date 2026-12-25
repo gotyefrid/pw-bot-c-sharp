@@ -2,6 +2,8 @@ using System;
 using System.Diagnostics;
 using System.Linq;
 using System.Threading;
+using Notes.Core.Brain;
+using Notes.Core.Brain.Group;
 using Notes.Core.Calls;
 using Notes.Core.GameFiles;
 using Notes.Core.Session;
@@ -38,5 +40,45 @@ public class LearnAtTeacherTests
         // Первый скилл нужен второму; третьему (NotTaught) не учит никто
         Assert.True(new[] { "привет", $"учить {TeacherClient.First}", $"учить {TeacherClient.Second}", "закрыть" }.SequenceEqual(client.Asked),
             string.Join("; ", client.Asked) + "\n" + string.Join("\n", client.Log.Snapshot().Select(e => $"{e.Level} {e.Message}")));
+    }
+
+    // Двое в группе, «Выполнение квестов»: поход объявляет общее табло, учатся оба, группа заканчивает поход вместе
+    [Theory]
+    [InlineData("pwclassic136")]
+    [InlineData("comeback136")]
+    public void Group_of_two_learns_together(string server)
+    {
+        const string group = "7001";
+        string[] nicks = ["Первый" + server, "Второй" + server];
+        using var first = new TeacherClient(server, Teacher, nicks[0]);
+        using var second = new TeacherClient(server, Teacher, nicks[1]);
+        GroupBoard.Shared.SetGroups([new GroupInfo { Id = int.Parse(group), Server = server, Members = [.. nicks], WaitMinutes = 10 }]);
+        try
+        {
+            var settings = new BotSettings();
+            settings.Develop.AutoSkills = true;
+            (settings.Potions.UseHp, settings.Potions.UseMp) = (false, false);
+            foreach (var client in new[] { first, second })
+            {
+                client.Place(client.Connection.Guide.Everywhere(Teacher).First(m => m.Map == GameMaps.WorldId).Points[0]);
+                client.Connection.Start();
+                Assert.Equal(StartStatus.Started, client.Connection.StartBot(BotMode.LevelUp, settings, 0, CallTransport.Thread, queue: new QuestQueue()).Status);
+            }
+
+            var clock = Stopwatch.StartNew();
+            while (!(first.Asked.Contains("закрыть") && second.Asked.Contains("закрыть")) && clock.Elapsed < TimeSpan.FromSeconds(40))
+                Thread.Sleep(50);
+            foreach (var client in new[] { first, second })
+            {
+                var log = string.Join("\n", client.Log.Snapshot().Select(e => $"{e.Level} {e.Message}"));
+                Assert.True(new[] { "привет", $"учить {TeacherClient.First}", $"учить {TeacherClient.Second}", "закрыть" }.SequenceEqual(client.Asked),
+                    string.Join("; ", client.Asked) + "\n" + log);
+                Assert.True(log.Contains($"Группа {group}: учёба — город, где Наставник"), log);
+            }
+        }
+        finally
+        {
+            GroupBoard.Shared.SetGroups([]);
+        }
     }
 }

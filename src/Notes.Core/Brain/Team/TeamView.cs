@@ -28,22 +28,25 @@ public static class TeamView
         var group = view.Id.ToString();
         var facts = team.Of(view.Members.Select(m => m.Nick), now).Where(f => f.Alive).ToList();
         var hold = team.Hold(group);
-        if (facts.Count < 2 && hold is null)
+        var trip = team.Trip(group, now);
+        if (facts.Count < 2 && hold is null && trip is null)
             return team.Stopped(group) is { } stopped ? view with { Step = $"группа остановлена: {stopped}" }
                 // Боты стоят — шага не прикинуть (планы участников считает страница), но что в очереди — видно
                 : queue is { State.Rows.Count: var rows } ? view with { Step = rows == 0 ? EmptyQueue : $"в очереди группы строк: {rows} — после «Старт» группа пойдёт по ней сверху" }
                 : view;
         var task = team.Current(group);
         var lost = team.Lost(group).Select(l => l.Reviving(reviver?.Invoke(l.Nick))).ToList();
-        var step = task?.Candidate ?? (hold is null ? TeamPlanner.Choose(facts, scope, team.Started(group), queue is not null).Step : null);
+        var step = task?.Candidate ?? (hold is null && trip is null ? TeamPlanner.Choose(facts, scope, team.Started(group), queue is not null).Step : null);
         return view with
         {
-            StepQuest = task is not null || hold is null && queue is not { State.Rows.Count: 0 } ? step?.Step : null,
-            Step = task is not null ? $"шаг: {step!.Step.What} ({step.Why}) — {task.PhaseText}"
+            StepQuest = task is not null || hold is null && trip is null && queue is not { State.Rows.Count: 0 } ? step?.Step : null,
+            Step = (task is not null ? $"шаг: {step!.Step.What} ({step.Why}) — {task.PhaseText}"
+                : trip is not null ? trip.Text
                 : hold is { Joining: true } ? "жду, пока все войдут в задания"
                 : hold is not null ? $"жду выпавших до {hold.Until.ToLocalTime():HH:mm} — новый шаг не начинаю"
                 : queue is { State.Rows.Count: 0 } ? EmptyQueue
-                : $"шаг (прикидка): {(step is null ? queue is null ? "общих дел нет" : NothingInQueue : $"{step.Step.What} ({step.Why})")}",
+                : $"шаг (прикидка): {(step is null ? queue is null ? "общих дел нет" : NothingInQueue : $"{step.Step.What} ({step.Why})")}")
+                + (team.LearnFailed(group, now) is { } failed ? $"; учёба сорвалась: {failed.Why}" : ""),
             Members = view.Members.Select(m => m with
             {
                 Role = lost.FirstOrDefault(l => string.Equals(l.Nick, m.Nick, StringComparison.OrdinalIgnoreCase)) is { } gone

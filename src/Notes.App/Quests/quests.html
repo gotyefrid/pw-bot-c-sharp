@@ -1782,10 +1782,11 @@
       show("personalNow", !on);
       if (!on) return;
       const t = teamOf(s), g = groupOf(s), st = t.step;
-      const pill = t.hold && t.hold.joining ? "wait" : { work: "run", gather: "wait", hold: "red", stopped: "red" }[t.state] || "stop";
+      const pill = t.hold && t.hold.joining ? "wait" : { work: "run", learn: "run", gather: "wait", hold: "red", stopped: "red" }[t.state] || "stop";
       $("tPhase").className = "pill " + pill;
       setText("tPhaseText", t.state === "gather" ? "Сбор у места · " + t.phase.replace(/^сбор /, "")
         : t.state === "work" ? "Работа"
+        : t.state === "learn" ? "Учёба"
         : t.state === "hold" ? (t.hold && t.hold.joining ? "Ждём, пока все войдут в задания" : "Ждём выпавших · до " + (t.hold ? t.hold.until : ""))
         : t.state === "stopped" ? "Группа остановлена"
         : t.stand ? "Прикидка · группа стоит"
@@ -1795,9 +1796,10 @@
         $("tRow").className = "tag " + ({ "догоняем": "warn", "идёт время": "warn", "вместе": "ok" }[st.row] || "");
         setText("tRow", st.row);
       }
-      withLv($("tTitle"), st ? cap(st.what) : t.state === "stopped" ? "Группа остановлена" : t.state === "hold" ? "Новый шаг не начинаем" : "Общих дел нет", st && st.lv, st && st.name);
+      withLv($("tTitle"), st ? cap(st.what) : t.state === "stopped" ? "Группа остановлена" : t.state === "hold" ? "Новый шаг не начинаем" : t.state === "learn" ? "Группа учит скиллы" : "Общих дел нет", st && st.lv, st && st.name);
       setText("tSub", st ? st.why : "");
       const hint = t.state === "stopped" ? "Причина: " + (t.phase.replace(/^группа остановлена: /, "")) + ". Боты группы остановлены, в Telegram ушло сообщение — запустите группу снова, когда будет что делать."
+        : t.state === "learn" ? cap(t.phase)
         : t.state === "hold" && t.hold.joining ? "Группу только что запустили: ждём, пока боты войдут в задания (до 10 с), потом начнём шаг"
         : t.state === "hold" ? "Ждём: " + t.hold.names + " — до " + t.hold.until + "; начатый шаг доделан, стоим у последнего NPC группы"
         : t.state === "estimate" && t.stand ? "Боты группы стоят — так группа пойдёт после «Старт». Очередь можно готовить заранее"

@@ -45,9 +45,11 @@ internal sealed class TeacherClient : IDisposable
     private uint _free;
     private int _known;
 
-    public TeacherClient(string server, int teacherTid)
+    public TeacherClient(string server, int teacherTid, string name = "Тестовый")
     {
         _data = new ProfileCatalog().Load(server).Data;
+        // Таблицы заданий в памяти теста нет — как на сервере без неё: иначе бот заданий ждал бы, пока игра её загрузит
+        _data.Quests.GetType().GetProperty(nameof(_data.Quests.Table))!.SetValue(_data.Quests, 0u);
         _memory = VirtualAlloc(IntPtr.Zero, new IntPtr(Size), 0x3000, 0x40);
         _free = unchecked((uint)_memory.ToInt32());
         var (h, e, t, n) = (_data.Host, _data.ElementData, _data.Teacher, _data.Npc);
@@ -71,7 +73,7 @@ internal sealed class TeacherClient : IDisposable
 
         // Перс: 10 уровень, скиллов нет
         Put(_host + h.Wid, HostWid);
-        Put(_host + h.NamePointer, Text("Тестовый"));
+        Put(_host + h.NamePointer, Text(name));
         Put(_host + h.Level, 10);
         foreach (var hp in new[] { h.Hp, h.MaxHp, h.Mp, h.MaxMp })
             Put(_host + hp, 1000);

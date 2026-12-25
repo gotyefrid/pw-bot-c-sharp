@@ -46,6 +46,7 @@ public sealed class LearnErrandTests
     };
     private readonly HashSet<int> _refuse = [], _passive = [];
     private readonly GroupBoard _groups = new();
+    private readonly Notes.Core.Brain.Team.TeamBoard _team = new();
     private readonly List<TeleportMaster> _masters = [];
     private MapWay? _way;
     private BotMode _mode = BotMode.LevelUp;
@@ -79,7 +80,7 @@ public sealed class LearnErrandTests
         new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), random: new Random(1), alert: _alerts.Add,
         quests: _mode == BotMode.LevelUp ? new QuestGuide(GuidePoints.Empty) : null,
         land: FakeLand.Flat(), skillNeed: (s, l) => _needs.TryGetValue((s, l), out var n) ? n : null, skillsOfClass: _ => Skills, teachers: _ => _teachers,
-        masters: _ => _masters, mapWay: _way, groups: _groups);
+        masters: _ => _masters, mapWay: _way, groups: _groups, team: _team);
 
     private DevelopNote? Note => Brain.Part<DevelopBehavior>()!.SkillNote;
 
@@ -180,10 +181,10 @@ public sealed class LearnErrandTests
     [Fact]
     public void InGroup_StaysWithReason()
     {
-        _groups.SetGroups([new GroupInfo { Id = 1, Server = "s", Members = ["Перс", "Другой"] }]);
+        _groups.SetGroups([new GroupInfo { Id = 1, Server = "s", Members = ["Перс", "Другой"], WaitMinutes = 60 }]);
         Tick(30);
         Assert.Equal(0, Trips);
-        Assert.Contains("в группе к учителю не хожу", Note!.Text);
+        Assert.Contains("жду группу — пойдём учиться все вместе", Note!.Text);
     }
 
     [Fact]
@@ -467,10 +468,10 @@ public sealed class LearnErrandTests
     public void InGroup_NoTrip_AnyMode(BotMode mode)
     {
         _mode = mode;
-        _groups.SetGroups([new GroupInfo { Id = 1, Server = "s", Members = [_world.Name, "Другой"] }]);
+        _groups.SetGroups([new GroupInfo { Id = 1, Server = "s", Members = [_world.Name, "Другой"], WaitMinutes = 60 }]);
         Tick(30);
         Assert.Equal(0, Trips);
-        Assert.Contains("в группе к учителю не хожу", Note!.Text);
+        Assert.Contains(mode == BotMode.LevelUp ? "жду группу — пойдём учиться все вместе" : "в группе к учителю не хожу", Note!.Text);
     }
 
     // Взяли в группу по дороге — встаёт, причина в окне; убрали из группы — идёт снова
@@ -481,10 +482,10 @@ public sealed class LearnErrandTests
         _driver!.Teleport = false;
         for (var i = 0; i < 40 && Trips == 0; i++)
             Tick();
-        _groups.SetGroups([new GroupInfo { Id = 1, Server = "s", Members = [_world.Name, "Другой"] }]);
+        _groups.SetGroups([new GroupInfo { Id = 1, Server = "s", Members = [_world.Name, "Другой"], WaitMinutes = 60 }]);
         Tick(10);
         Assert.DoesNotContain("иду к", Brain.Status);
-        Assert.Contains("в группе к учителю не хожу", Note!.Text);
+        Assert.Contains("жду группу — пойдём учиться все вместе", Note!.Text);
         _groups.SetGroups([]);
         _driver.Teleport = true;
         Tick(100);
@@ -496,10 +497,10 @@ public sealed class LearnErrandTests
     {
         for (var i = 0; i < 60 && Learned.Length == 0; i++)
             Tick();
-        _groups.SetGroups([new GroupInfo { Id = 1, Server = "s", Members = [_world.Name, "Другой"] }]);
+        _groups.SetGroups([new GroupInfo { Id = 1, Server = "s", Members = [_world.Name, "Другой"], WaitMinutes = 60 }]);
         Tick(10);
         Assert.False(_world.NpcDialogOpen);
-        Assert.Contains("в группе к учителю не хожу", Note!.Text);
+        Assert.Contains("жду группу — пойдём учиться все вместе", Note!.Text);
     }
 
     [Fact]
@@ -693,7 +694,7 @@ public sealed class LearnErrandTests
             Tick();
         Assert.True(_world.NpcDialogOpen);
         if (group)
-            _groups.SetGroups([new GroupInfo { Id = 1, Server = "s", Members = [_world.Name, "Другой"] }]);
+            _groups.SetGroups([new GroupInfo { Id = 1, Server = "s", Members = [_world.Name, "Другой"], WaitMinutes = 60 }]);
         else
         {
             _settings.Develop.AutoSkills = false;

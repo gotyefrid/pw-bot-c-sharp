@@ -120,7 +120,7 @@ public sealed record TeamHold(IReadOnlyList<TeamLost> Lost, Position? At)
 /// (<see cref="TeamChoice.Idle"/>), дольше <see cref="StuckWait"/>, или участник погиб <see cref="DeathLimit"/> раз за
 /// <see cref="DeathWindow"/> — группа останавливается (<see cref="Stopping"/>).
 /// </summary>
-public sealed class TeamBoard
+public sealed partial class TeamBoard
 {
     /// <summary>Факты старше этого — бот не в заданиях (остановлен, другой режим) или клиент не на связи.</summary>
     public static readonly TimeSpan Fresh = TimeSpan.FromSeconds(5);
@@ -290,11 +290,18 @@ public sealed class TeamBoard
             {
                 _runs[group] = run = new Run(now);
                 _deferred.Remove(group);
+                ForgetLearning(group);
                 foreach (var key in _stalls.Keys.Where(k => k.Group == group).ToList())
                     _stalls.Remove(key);
             }
             run.Last = now;
             run.Seen.UnionWith(members.Select(m => m.Nick));
+            // Идёт учёба: шага нет, выпавших не ждём (их срок — после неё), смерти кончают поход, а не группу
+            var studying = _trips.ContainsKey(group);
+            var trip = Learning(group, members.Concat((absent ?? []).Select(a => _facts.TryGetValue(a.Nick, out var f) && now - f.Time <= Fresh ? f : null)
+                .OfType<QuestFacts>()).ToList(), killed, now);
+            if (studying)
+                killed = null;
             var joining = now - run.Start < StartGrace ? (absent ?? []).Where(a => !run.Seen.Contains(a.Nick)).Select(a => a.Nick).ToList() : [];
             members = members.Where(m => m.Alive).Select(m => rows is null ? m : m.InRows(rows)).ToList();
             var stalled = Stall(group, now, queue is not null);
@@ -320,7 +327,7 @@ public sealed class TeamBoard
             // не закрываем (вернётся — группу запустят снова, его дотянут)
             // Бот остановлен игроком — так же: ждём его столько же, потом стоп; текст — правдивый («Ник: бот остановлен»). Фактов нет
             // совсем (бот в этом окне не запускался) — держит всё: без него группа не идёт
-            var left = queue is null ? [] : lost.Where(l => !l.Joining && !l.Waited(now) && (!_facts.TryGetValue(l.Nick, out var last) || last.Rows.Count > 0))
+            var left = queue is null || trip is not null ? [] : lost.Where(l => !l.Joining && !l.Waited(now) && (!_facts.TryGetValue(l.Nick, out var last) || last.Rows.Count > 0))
                 .ToList();
             _notBack[group] = left.Select(l => new TeamAbsent(l.Nick, l.Why)).ToList();
             var away = left.Where(l => !StoppedBot(l.Why)).Select(l => l.Nick).ToList();
@@ -333,7 +340,13 @@ public sealed class TeamBoard
             _waiting[group] = choice?.Waiting ?? [];
             _blocked[group] = choice?.Blocked ?? [];
             _uncommon[group] = choice?.Uncommon ?? [];
-            if (Stops(group, waited.Count == 0 ? choice : null, now, killed ?? stalled ?? notBack))
+            if (Stops(group, waited.Count == 0 && trip is null ? choice : null, now, killed ?? stalled ?? notBack))
+            {
+                _tasks.Remove(group);
+                _trips.Remove(group);
+                return null;
+            }
+            if (trip is not null)
             {
                 _tasks.Remove(group);
                 return null;
@@ -371,6 +384,8 @@ public sealed class TeamBoard
             else if (top is null || waited.Count > 0 || members.Count < 2)
             {
                 _tasks.Remove(group);
+                if (waited.Count == 0 && StartLearning(group, members, now, top))
+                    return null;
                 if (waited.Count > 0 && choice is not null)
                     _holds[group] = new TeamHold(waited, _lastNpc.TryGetValue(group, out var npc) ? npc : null);
                 return null;
@@ -382,6 +397,8 @@ public sealed class TeamBoard
                 var next = queue is null || same is not null || task is null ? top
                     : task.Step.Kind == QuestStepKind.Do ? SameMobs(choice!, task.Mobs, top)
                     : AtNpc(choice!, task.At, top);
+                if (StartLearning(group, members, now, next, top))
+                    return null;
                 task = Start(group, next, members, now) with { Queue = queue, RowIds = rows, Behind = behind };
                 started.Add(next.Step.Root);
             }

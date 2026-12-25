@@ -163,6 +163,9 @@ public sealed class BrainContext
     /// </summary>
     public string? Errand { get; internal set; }
 
+    /// <summary>Пора к учителю скиллов, а перс в группе: пишет развитие, задания кладут в свои факты — группа пойдёт вся вместе. null — не пора.</summary>
+    public Team.LearnNeed? Learn { get; internal set; }
+
     /// <summary>Идёт общий шаг группы (задания): своё дело (<see cref="Errand"/>) — только когда его нет, между шагами.</summary>
     public bool InTeamStep { get; internal set; }
 

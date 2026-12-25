@@ -17,6 +17,9 @@ public sealed class LearnSchedule
     /// <summary>Учёба наступила и ещё не закрыта.</summary>
     public bool Due { get; private set; }
 
+    /// <summary>На каком уровне наступила нынешняя учёба.</summary>
+    public int Stage => (_level ?? 0) / Math.Max(1, _every) * _every;
+
     /// <summary>
     /// Каждый ход: уровень персонажа, «на каждом N-м» и правила игрока одной строкой (ограничения, запас денег). Игрок сменил правила на
     /// уровне учёбы — она снова наступила, как при «Старт».
