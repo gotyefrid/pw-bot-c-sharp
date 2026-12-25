@@ -129,7 +129,11 @@ public sealed partial class QuestBehavior
         {
             _retrySerial = retry.Serial;
             foreach (var id in retry.Ids)
+            {
                 Release(c, id);
+                if (ChainOf(id) is not null)
+                    CircleRetry(c.Now);
+            }
         }
         foreach (var id in _stuckMarked.Where(id => !queue.IsStuck(id, c.Now)).ToList())
         {
@@ -182,9 +186,17 @@ public sealed partial class QuestBehavior
         var notes = new Dictionary<int, string>();
         _queueHadRows |= state.Rows.Count > 0;
         var prepared = PreparedLinks(c);
+        (_circle, _circleAside) = (null, null);
         for (var i = 0; i < state.Rows.Count; i++)
         {
             var row = state.Rows[i];
+            if (PreparedOf(row.Id) is { Chain: not null } circle)
+            {
+                links.UnionWith(circle.Ids);
+                if (CircleTick(c, queue, row, i, circle, group, unread, notes, held, choices))
+                    rows.Add(new QueueRow(row, null, []));
+                continue;
+            }
             var variants = prepared?.Invoke(row.Id);
             // В списке игры задания нет. Не удаляю: при входе в мир список грузится в два приёма и мог прочитаться не весь. Строку пропускаю,
             // а в группе держу, чтобы её не закрыли без меня
@@ -347,7 +359,7 @@ public sealed partial class QuestBehavior
     private void WatchJournal(QuestQueue queue, IReadOnlyList<QuestInfo> quests, IReadOnlyList<QuestInfo> was, BrainContext c, bool noList, bool mine)
     {
         var now = c.Now;
-        foreach (var q in quests.Where(q => q.ParentId == 0 && ByJournal(q.Id, noList)))
+        foreach (var q in quests.Where(q => q.ParentId == 0 && ByJournal(q.Id, noList) && ChainOf(q.Id) is null))
         {
             _journalSeen[q.Id] = null;
             if (Card(q.Id)?.Quest.Options.FirstOrDefault(o => quests.Any(p => p.Id == o.Id)) is { } part)
@@ -462,11 +474,12 @@ public sealed partial class QuestBehavior
 
     // Звено застряло: строка ждёт повтора (QuestQueue.StuckRetry; с третьего раза — «Повторить»), бот идёт к следующей
     // В группе застревает строка у всей группы (всё вместе): в причине — у кого (whole — причина общая, ник не нужен)
-    private void Stuck(BrainContext c, int link, string why, bool whole = false, bool once = false, bool forever = false)
+    // queue и group — когда очередь этого хода ещё не посчитана (QueueTick)
+    private void Stuck(BrainContext c, int link, string why, bool whole = false, bool once = false, bool forever = false, QuestQueue? queue = null, string? group = null)
     {
-        if (_queueRun!.Group.Length > 0 && !whole)
+        if ((group ?? _queueRun!.Group).Length > 0 && !whole)
             why = $"у {c.World.Host.Name}: {why}";
-        var stuck = _queueRun.Queue.MarkStuck(link, why, c.Now, once, forever);
+        var stuck = (queue ?? _queueRun!.Queue).MarkStuck(link, why, c.Now, once, forever);
         _stuckMarked.Add(link);
         c.Log.Warning($"Очередь: {ShownTitle(link)} застряло — {why}; "
                       + (stuck.Until is { } until ? $"повтор в {until.ToLocalTime():HH:mm}" : (forever ? "" : $"{stuck.Tries} раза подряд — ") + "только по «Повторить»")
@@ -504,6 +517,8 @@ public sealed partial class QuestBehavior
     // То же по номеру задания (взять — номер предложения, сдать — взятого)
     private bool StopOrStuck(BrainContext c, int task, string stop, string why)
     {
+        if (ChainOf(task) is not null)
+            return CircleFail(c, why);
         if (QueueLinkOf(c, task) is not { } link)
             return c.RequestStop(stop);
         Stuck(c, link, why);
@@ -544,7 +559,7 @@ public sealed partial class QuestBehavior
             return;
         var notes = run.Queue.Notes.ToDictionary(n => n.Key, n => n.Value);
         foreach (var b in blocked)
-            if (run.Rows.FirstOrDefault(r => r.Row.Id == b.Root || PreparedOf(b.Root)?.VariantOf(r.Row.Id) is not null || r.Pending.Contains(b.Root) || QueueLinkOf(c, b.Root) is { } l && r.Pending.Contains(l)) is { } row)
+            if (run.Rows.FirstOrDefault(r => r.Row.Id == b.Root || PreparedOf(b.Root)?.Has(r.Row.Id) == true || r.Pending.Contains(b.Root) || QueueLinkOf(c, b.Root) is { } l && r.Pending.Contains(l)) is { } row)
                 notes[row.Row.Id] = b.Why;
         run.Queue.Notes = notes;
     }
@@ -614,7 +629,7 @@ public sealed partial class QuestBehavior
         }
         // В группе — и у остальных: я своё сдал, а строка ждёт того, кому NPC не принял
         var held = run.Group.Length > 0 ? _mates.SelectMany(m => m.Links?.Values.SelectMany(l => PreparedOf(l.Quest)?.Ids ?? [l.Quest]) ?? []) : [];
-        var retry = run.Rank.Keys.Concat(held).Select(id => run.Queue.Stuck.TryGetValue(id, out var s) ? s.Until : null).Where(u => u > c.Now).Min();
+        var retry = run.Rank.Keys.Concat(held).Concat(run.Rows.Select(r => PreparedOf(r.Row.Id)).Where(q => q?.Chain is not null).Select(q => q!.Common)).Select(id => run.Queue.Stuck.TryGetValue(id, out var s) ? s.Until : null).Where(u => u > c.Now).Min();
         if (retry is { } at)
         {
             Status = $"очередь: делать нечего — жду повтора застрявшего в {at.ToLocalTime():HH:mm}";
@@ -829,5 +844,6 @@ public sealed partial class QuestBehavior
         _queueIdleSince = null;
         _choiceWait = null;
         _flushing = false;
+        CircleReset();
     }
 }

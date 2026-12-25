@@ -107,11 +107,27 @@ public class QuestAutoFillTests
         Assert.StartsWith("развилка — выбираете вы: ", fill.Skipped[0].Why);
     }
 
+    // «Гео» — часы дороги: ни начало, ни звено автосбор не ставит, причина видна
+    [Theory]
+    [InlineData(8397)]
+    [InlineData(8359)]
+    public void Circle_is_left_to_player(int id)
+    {
+        var geo = PreparedQuests.Embedded.For("comeback146").Single(q => q.Key == "geo");
+        var quest = new QuestInfo(id, "Брошь", 0, QuestGoals.Instant, 0, [], []) { GiverNpc = 12970 };
+        var fill = QuestAutoFill.Collect(new GatherFacts(new Notes.Tests.Fakes.FakeWorld { Level = 81, Quests = [] }.Snapshot(), [], [quest],
+            q => q == id ? new QuestCard(quest) { ByNpc = false } : null, (_, _) => [], new QuestSettings { SkipNames = [] }, _ => QuestWhere.World, new QuestQueue(), null, new HashSet<int>())
+            { Prepared = [geo] });
+
+        Assert.Empty(fill.Rows);
+        Assert.Equal("долгий круг — добавьте сами", Assert.Single(fill.Skipped).Why);
+    }
+
     // «Яшма»: взят вариант 79 ур., игра даёт и 81 — строка одна и не цепочка; мест у камней в справочнике нет — «место неизвестно» не ставим
     [Fact]
     public void Prepared_quest_is_one_row_with_known_place()
     {
-        var jade = PreparedQuests.Embedded.For("comeback146").Single();
+        var jade = PreparedQuests.Embedded.For("comeback146").Single(q => q.Key == "jade");
         const int old = 7458, now = 7464, giver = 12970, trader = 4447;
         QuestInfo Top(int id) => new(id, "Безумный камень", 0, QuestGoals.Parts, 0, [], []) { GiverNpc = giver };
         QuestInfo Give(int id) => new(id + 1, "Отдать", id, QuestGoals.Collect, trader, [], jade.VariantOf(id)!.Items.Select(t => new QuestTarget(t, 1, null)).ToList());

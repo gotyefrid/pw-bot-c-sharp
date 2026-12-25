@@ -18,7 +18,7 @@ public sealed partial class QuestBehavior
     private readonly List<StoneErrand.Job> _stoneJobs = [];
     private readonly StoneErrand _stones;
 
-    private PreparedQuest? PreparedOf(int id) => _guide.Prepared.FirstOrDefault(q => q.VariantOf(id) is not null);
+    private PreparedQuest? PreparedOf(int id) => _guide.Prepared.FirstOrDefault(q => q.Has(id));
 
     // Звенья строк подготовленных квестов сейчас
     private Func<int, IReadOnlyList<int>?> PreparedLinks(BrainContext c) => PreparedQuests.Links(_guide.Prepared, c.World.Quests, c.World.Host.Level);
@@ -74,7 +74,7 @@ public sealed partial class QuestBehavior
         _stoneJobs.Clear();
         foreach (var row in _queueRun?.Rows ?? [])
         {
-            if (PreparedOf(row.Row.Id) is not { } quest)
+            if (PreparedOf(row.Row.Id) is not { Chain: null } quest)
                 continue;
             var taken = PreparedQuests.Taken(quest, journal);
             var (active, missing) = (new List<int>(), new List<int>());

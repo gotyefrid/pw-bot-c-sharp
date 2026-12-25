@@ -175,6 +175,31 @@ public sealed class QuestQueue(IReadOnlyList<QuestQueueRow>? rows = null, QuestQ
     /// <summary>Что персонаж так уже сделал.</summary>
     public IEnumerable<int> AskedDone(string nick) => _asked.Where(a => a.Value && a.Key.Nick == nick).Select(a => a.Key.Id);
 
+    /// <summary>Дело у звена сдвинулось — прошлые неудачи не в счёт.</summary>
+    public void Unstick(int id) => _stuck.TryRemove(id, out _);
+
+    // Круг обменов у персонажей: пройденные тома (пока идёт этот круг) и что бот делает сейчас
+    private readonly ConcurrentDictionary<string, (IReadOnlyList<int> Tomes, string? Doing, (string Kind, string Text, string Why)? Aside)> _circles = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Круг обменов персонажа: тома, которые бот видел у него на этом круге, по порядку, что он делает (null — не круг) и почему круг
+    /// ему не нужен (помогает — help, не может — stuck; null — делает).</summary>
+    public (IReadOnlyList<int> Tomes, string? Doing, (string Kind, string Text, string Why)? Aside) CircleOf(string nick)
+        => _circles.TryGetValue(nick, out var c) ? c : ([], null, null);
+
+    /// <summary>На руках том <paramref name="tome"/> (0 — ещё или уже не том); номер меньше прошлого — новый круг.</summary>
+    public void Passed(string nick, int tome)
+    {
+        var was = CircleOf(nick);
+        if (tome != 0 && (was.Tomes.Count == 0 || was.Tomes[was.Tomes.Count - 1] != tome))
+            _circles[nick] = was with { Tomes = [.. was.Tomes.Where(t => was.Tomes[was.Tomes.Count - 1] < tome), tome] };
+    }
+
+    public void Doing(string nick, string? doing, (string Kind, string Text, string Why)? aside)
+    {
+        if (CircleOf(nick) is var was && (was.Doing != doing || was.Aside != aside))
+            _circles[nick] = (was.Tomes, doing, aside);
+    }
+
     private void ForgetAsked(int id, bool done)
     {
         foreach (var asked in _asked.Where(a => a.Key.Id == id && a.Value == done))
@@ -318,7 +343,7 @@ public sealed class QuestQueue(IReadOnlyList<QuestQueueRow>? rows = null, QuestQ
                 Release([pick.Quest]);
                 Set(State.Rows, picks: State.Picks.Where(p => (p.Nick, p.Quest) != (pick.Nick, pick.Quest)).Append(pick).ToList());
             }
-            return $"{pick.Nick}: выбрано {title(pick.Id)}";
+            return pick.Reward ? $"{pick.Nick}: награда выбрана" : $"{pick.Nick}: выбрано {title(pick.Id)}";
         }
     }
 

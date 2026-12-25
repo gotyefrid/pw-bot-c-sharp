@@ -103,7 +103,9 @@ public static class QuestAutoFill
         QuestInfo? Option(QuestInfo q) => QuestChoices.Option(q, [], f.Card, w.Host.Class, w.Host.Level);
         string OptionWhy(QuestInfo q) => QuestChoices.Fit(q, f.Card, w.Host.Class, w.Host.Level) is { Count: > 0 } fit
             ? $"развилка — выбираете вы: {string.Join(" или ", fit.Select(QuestPlanner.Title))}" : "ни один вариант не подходит по уровню или классу";
-        string? Skip(QuestInfo q) => SectionWhy(f.Card(q.Id)) ?? Why(q, f.Rules, f.Where(q.Id), f.Queue.Stuck.TryGetValue(q.Id, out var stuck) && stuck.Until is null)
+        // Круг обменов — часы дороги: ставит игрок. И его звенья отдельными строками не ставим
+        var circles = f.Prepared.Where(p => p.Chain is not null).ToList();
+        string? Skip(QuestInfo q) => (circles.Any(p => p.Has(q.Id)) ? "долгий круг — добавьте сами" : null) ?? SectionWhy(f.Card(q.Id)) ?? Why(q, f.Rules, f.Where(q.Id), f.Queue.Stuck.TryGetValue(q.Id, out var stuck) && stuck.Until is null)
             ?? (f.Taken.Any(t => t.Id == q.Id) ? null
                 : f.Chains?.Repurchase(q.Id) == true ? "повторная покупка за деньги"
                 : q.Options.Count > 0 && Option(q) is null ? OptionWhy(q)
@@ -235,7 +237,7 @@ public static class QuestAutoFill
     public static QuestFill Merge(IReadOnlyList<MemberFill> members, TeamScope scope, Func<int, QuestCard?> card, IReadOnlyList<PreparedQuest>? prepared = null,
         IReadOnlyList<string>? unknown = null)
     {
-        PreparedQuest? Ready(int id) => prepared?.FirstOrDefault(q => q.VariantOf(id) is not null);
+        PreparedQuest? Ready(int id) => prepared?.FirstOrDefault(q => q.Has(id));
         int Key(int id) => Ready(id)?.Common ?? id;
         var rows = new List<QuestQueueRow>();
         var skipped = new List<QuestSkip>();
@@ -248,7 +250,7 @@ public static class QuestAutoFill
         foreach (var row in members.SelectMany(m => m.Fill.Rows).GroupBy(r => Key(r.Id)).Select(g => g.First()))
         {
             var need = members.Where(m => m.Fill.Rows.Any(r => Key(r.Id) == Key(row.Id))).Select(m => m.Nick).ToList();
-            var of = Ready(row.Id) is { } quest ? members.Count(m => quest.VariantAt(m.Level) is not null || need.Contains(m.Nick)) : members.Count;
+            var of = Ready(row.Id) is { } quest ? members.Count(m => quest.Fits(m.Level) || need.Contains(m.Nick)) : members.Count;
             var young = Ready(row.Id) is null && card(row.Id)?.MinLevel is > 0 and var min ? members.Where(m => m.Level < min).Select(m => m.Nick).ToList() : [];
             if (young.Count > 0)
                 skipped.Add(new QuestSkip(row.Id, Title(row.Id), $"мал уровень: {string.Join(", ", young)}"));

@@ -372,7 +372,7 @@ public sealed partial class TeamBoard
             var coming = same is null && task is not null && waited.Count == 0 ? NextLinkComing(members, task, rows) : [];
             // Выпавших ждём — начатый шаг доделываем, на другой не меняем и новый не начинаем
             if (same is not null && (waited.Count > 0 || task!.Candidate.Hold || top == same
-                                     || !moved && (top!.Row != TeamRow.Timed || same.Row == TeamRow.Timed)))
+                                     || !moved && (top!.Row != TeamRow.Timed || same.Row == TeamRow.Timed || same.Step.Apart)))
                 task = task! with { Candidate = same, Queue = queue, RowIds = rows, Behind = behind, Mobs = task.Mobs.Union(same.Targets).ToList(), GoneSince = null };
             else if (same is null && queue is not null && task is not null && choice is not null && !moved
                      && (top?.Row != TeamRow.Timed || task.Candidate.Row == TeamRow.Timed)
@@ -428,6 +428,10 @@ public sealed partial class TeamBoard
     public TeamTask Miss(TeamTask seen, uint npc, Position missed, string why)
         => Change(seen, npc, s => new TeamSpot(s.At == missed ? null : s.At,
             s.Missed.Where(m => m.Key != missed).Append(new(missed, why)).ToDictionary(m => m.Key, m => m.Value)));
+
+    /// <summary>Другое место того же NPC (<paramref name="at"/>) — всем: у шага врозь начало и награда бывают в разных городах.</summary>
+    public TeamTask Move(TeamTask seen, uint npc, Position at)
+        => seen.SpotOf(npc) is var spot && (spot.At == at || spot.Missed.ContainsKey(at)) ? seen : Change(seen, npc, s => s with { At = at });
 
     private TeamTask Change(TeamTask seen, uint npc, Func<TeamSpot, TeamSpot> change)
     {

@@ -17,6 +17,9 @@ public sealed record QuestPick(string Nick, int Quest, int Id)
     /// <summary>Вариант «одно из»: его выдаёт само задание, отдельным звеном цепочки он не бывает.</summary>
     public bool Part { get; init; }
 
+    /// <summary>Выбирают награду задания <see cref="Quest"/>: <see cref="Options"/> и <see cref="Id"/> — номера предметов.</summary>
+    public bool Reward { get; init; }
+
     // Равенство — по самому выбору: список вариантов после чтения файла — другой объект
     public bool Equals(QuestPick? other) => other is not null && (Nick, Quest, Id) == (other.Nick, other.Quest, other.Id);
 

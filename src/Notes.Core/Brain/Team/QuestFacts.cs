@@ -47,11 +47,18 @@ public sealed record TeamStep(QuestStepKind Kind, int Quest, string Title, int R
     /// <summary>Каким по счёту звеном цепочки строки идёт задание (0 — первое): в строке раньше — самое раннее звено, отставший догоняет.</summary>
     public int Link { get; init; }
 
+    /// <summary>
+    /// Долгий шаг врозь (круг обменов, <see cref="Quests.ItemChain"/>): каждый ходит по своим делам сам, вместе — начало и награда. Пока он
+    /// идёт, другого шага группа не начинает.
+    /// </summary>
+    public bool Apart { get; init; }
+
     /// <summary>Заранее не брать (дневное или с лимитом времени): у NPC «заодно» его не берут, только своей очередью.</summary>
     public bool Later { get; init; }
 
     public string What => Kind switch
     {
+        _ when Apart => $"{Title}: каждый по своим томам",
         QuestStepKind.Take => $"взять {Title}",
         QuestStepKind.TurnIn => $"сдать {Title}",
         _ => $"выполнить {Title}",
@@ -141,6 +148,9 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
     /// </summary>
     public IReadOnlyDictionary<int, string> Choices { get; init; } = new Dictionary<int, string>();
 
+    /// <summary>Круг обменов в очереди группы: часть, на которой он, и сколько наград сдал в этот запуск; null — не делает (помогает, не может).</summary>
+    public (Quests.ItemChainStage Stage, int Round)? Circle { get; init; }
+
     /// <summary>По какой правке очереди игроком посчитаны места (<see cref="QuestQueueState.Edits"/>); null — не знаем.</summary>
     public int? Edits { get; init; }
 
@@ -204,7 +214,7 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
         var made = QuestChoices.Made(queue.State.Picks, w.Host.Name, have);
         // «Одно из» без выбора бот не берёт
         bool Decided(QuestInfo q) => q.Options.Count == 0 || QuestChoices.Option(q, made, card, w.Host.Class, w.Host.Level) is not null;
-        var links = QuestQueue.LinksOf(chains, w.Host.Class, chosen, PreparedQuests.Links(prepared ?? [], taken, w.Host.Level));
+        var links = QuestQueue.LinksOf(chains, w.Host.Class, chosen, PreparedQuests.Links(prepared ?? [], taken, w.Host.Level, w.QuestItems));
         var given = offers.Where(Decided).ToList();
         var next = queue.State.Rows.Select(r => links(r).FirstOrDefault(id => !done.Contains(id) && chains?.CanReach(id, w.Host.Class, done) != false)).Where(id => id != 0 && !have.Contains(id))
             .Where(id => given.All(o => o.Id != id)).Select(id => card(id)?.Quest).OfType<QuestInfo>().Where(q => q.GiverNpc != 0 && Decided(q));
@@ -212,7 +222,7 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
         var mine = new QuestSettings { SkipNames = rules.SkipNames.Where(n => !named.Any(q => string.Equals(q.Trim(), n.Trim(), StringComparison.OrdinalIgnoreCase))).ToList() };
         var at = QuestQueue.Places(queue.State.Rows, links).ToDictionary(p => p.Key, p => p.Value);
         for (var i = 0; i < queue.State.Rows.Count; i++)
-            if (prepared?.FirstOrDefault(q => q.VariantOf(queue.State.Rows[i].Id) is not null) is { } quest)
+            if (prepared?.FirstOrDefault(q => q.Has(queue.State.Rows[i].Id)) is { } quest)
                 foreach (var id in quest.Ids)
                     at[id] = (i, 0);
         return Estimate(w, given.Concat(next), card, places, mine, prepared: prepared)?.ByQueue(at);
@@ -247,6 +257,12 @@ public sealed record QuestFacts(string Nick, DateTime Time, int Level, int? Clas
         foreach (var quest in prepared)
         {
             var (ids, key) = (quest.Ids.ToHashSet(), quest.Common);
+            // Круг обменов: у каждого свой том, а дело одно
+            if (quest.Chain is not null)
+            {
+                facts = facts with { Steps = facts.Steps.Select(s => ids.Contains(s.Root) ? s with { Root = key, Link = 0, Apart = true } : s).ToList() };
+                continue;
+            }
             var taken = Journal.Any(ids.Contains);
             uint? code = taken ? null
                 : quest.VariantAt(Level)?.IdAt(Level) is not { } mine ? Level < quest.Variants.Min(v => v.From) ? 7u : 8u

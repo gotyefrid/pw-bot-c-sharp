@@ -365,10 +365,12 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         (_hunting, _teamTicked, _gathering, _edgeNow) = (false, false, false, 0);
         if (c.Teleport.Arrivals != _arrivals)
             (_arrivals, _plan) = (c.Teleport.Arrivals, null);
+        _circleActs = false;
         var busy = Step(c);
         // Идём через мастера телепортации (так решил автопуть) — это и показываем
         if (busy && c.Teleport.Status is { } ride)
             Status = $"задания: {ride}";
+        ActiveQueue(c)?.Doing(c.World.Host.Name, _circleActs ? Status : null, _circleAside);
         // Не охотимся (сдаём, берём, читаем журнал) — моба задания бой больше не бьёт, срок на него — с нуля
         if (!_hunting)
         {
@@ -422,6 +424,11 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         if (task is not null)
         {
             Credit(c, quests, task.Group);
+            if (task.Step.Apart)
+            {
+                _report = BuildReport(c, plan, null);
+                return Circle(c, task);
+            }
             step = Mine(c, plan, task);
             _report = BuildReport(c, plan, step);
             // Не мой шаг (сделал, помогаю, не могу) или сбор перед боем — к месту шага (телепорт, если выгоднее, решает автопуть), там
@@ -449,7 +456,13 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             _credit.Clear();
             step = Pick(c, plan, quests);
             QueueNotes(c, plan);
-            _report = BuildReport(c, plan, step);
+            _report = BuildReport(c, plan, CircleFirst(c, step) ? null : step);
+            if (CircleFirst(c, step))
+            {
+                (_queueIdleSince, _choiceWait) = (null, null);
+                _queueRun?.Queue.ChoiceOver();
+                return Circle(c, null);
+            }
         }
         if (_zoneWait is { } was && (step?.Kind, step?.Quest.Id) != (was.Kind, was.Quest.Id))
             _zoneWait = null;
@@ -1387,6 +1400,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         // Засчитывается само и уже пропало из журнала — группа ждёт меня, а не встаёт
         if (run?.Rank.Keys.Any(Finishing) == true)
             facts = facts with { Waits = true };
+        facts = CircleFacts(facts);
         // Журнал сменился после плана (сдал или взял у NPC, план — на следующем ходу): шаги старого плана с новым журналом врут — сданное
         // выглядит «сдать, а не может», и группа откладывала строку у всех и уходила к другой, пока остальные ещё не сдали. Шаги и
         // журнал — с прошлого хода, до нового плана
@@ -1424,7 +1438,9 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             _groups.ScopeOf(group), queue?.Edits, queue?.Rows.Select(r => r.Id).ToList());
         // У NPC шага мест несколько — куда идти всем, выбирает первый, кто спросил. shortcut: по своему времени пути, а не по самому
         // медленному из группы; станет мешать — время до мест класть в факты
-        if (task is { Step.Npc: not 0 } && !StonesAwaited(c, task, members))
+        if (task is { Step.Apart: true })
+            task = CirclePlaces(c, task);
+        else if (task is { Step.Npc: not 0 } && !StonesAwaited(c, task, members))
             TeamSpotOf(c, ref task, task.Step.Npc, task.Step.What);
         Defer(c, group);
         TurnInRefused(c, task);
@@ -2062,6 +2078,8 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     // этот шаг «последним» и будет ждать срока
     private bool DeferNpc(BrainContext c, int task, bool accept, string what, string why)
     {
+        if (ChainOf(task) is not null)
+            return CircleFail(c, why);
         _npcDrive = null;
         DriveWalk.Forget(c);
         c.Log.Warning($"Задания: {what} — {why} — делаю другие");
@@ -2107,6 +2125,8 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
 
         _roomWait = null;
         c.RoomWanted = 0;
+        if (ChainOf(quest.Id) is not null)
+            return CircleFail(c, NoRoom);
         _later[quest.Id] = new Hold(quest.Name, NoRoom, c.Now + RetryAfter);
         c.Alarm("bag-room", $"Задание {QuestPlanner.Title(quest)}: {NoRoom} (нужно {need}, свободно {free}) — отложил на {RetryAfter.TotalMinutes:0} мин");
         return false;
@@ -2129,8 +2149,16 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     // Награда на выбор (с 0) по классу перса — с причиной в лог; выбора нет или вещи не читаем — первая
     private int RewardChoice(BrainContext c, IReadOnlyList<QuestInfo> quests)
     {
-        if (quests.FirstOrDefault(q => q.Id == _dealTask) is not { } quest || quest.RewardChoices is not { Count: > 1 } choices
-            || _guide.Gear is not { } gear)
+        if (quests.FirstOrDefault(q => q.Id == _dealTask) is not { } quest || quest.RewardChoices is not { Count: > 1 } choices)
+            return 0;
+        // Круг обменов: что выбрал игрок в строке
+        if (ChainOf(quest.Id)?.RewardPick(c.World.Host.Name, c.World.Host.Level, _queueOf?.State.Picks ?? [], Card) is { Id: not 0 and var tid }
+            && choices.ToList().FindIndex(choice => choice.Any(r => r.Tid == tid)) is >= 0 and var picked)
+        {
+            c.Log.Info($"Задания: «{quest.Name}» — награда {picked + 1} из {choices.Count}: выбрал игрок");
+            return picked;
+        }
+        if (_guide.Gear is not { } gear)
             return 0;
         var (choice, why) = QuestRewards.Pick(choices, c.World.Host.Class, gear, _guide.RewardGear, c.Settings.Quests.StoneNames);
         c.Log.Info($"Задания: «{quest.Name}» — награда {choice + 1} из {choices.Count}: {why}");
@@ -2173,7 +2201,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             _dealBefore = (c.World.Host.Money, RewardsHave(c, _dealTask));
             var sent = c.Send(_dealAccept ? new NpcAcceptTaskAction(_dealTask) : new NpcReturnTaskAction(_dealTask, RewardChoice(c, quests)));
             // Вызов не удался — мог и дойти: тоже считаем просьбой
-            _dealOnce = _dealAccept && _queueRun is not null && AskOnce(_dealTask) && sent is SubmitStatus.Sent or SubmitStatus.Failed;
+            _dealOnce = _dealAccept && _queueRun is not null && ChainOf(_dealTask) is null && AskOnce(_dealTask) && sent is SubmitStatus.Sent or SubmitStatus.Failed;
             if (_dealOnce)
             {
                 _queueRun!.Queue.MarkAsked(c.World.Host.Name, DeferKey(_dealTask, accept: true), done: false);
@@ -2185,8 +2213,10 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
 
         // Берём вариант «одно из» — учёт по родителю; в журнале он сам (взят и другой вариант — игроком) — взято
         var key = DeferKey(_dealTask, _dealAccept);
-        var has = quests.Any(q => q.Id == _dealTask || q.Id == key);
-        var instant = _dealAccept && !has && (Paid(c, _dealTask) || c.Now - _stageAt >= DialogWait && DoneOnTake(c, _dealTask, key));
+        // Круг обменов: засчитано, когда сменился предмет; в журнале остаётся только награда на выбор
+        var chain = ChainOf(_dealTask);
+        var has = quests.Any(q => q.Id == _dealTask || q.Id == key) && chain?.IsFinal(_dealTask) != false;
+        var instant = _dealAccept && !has && (chain is not null ? _circleAt is { } from && chain.Passed(from, c.World.QuestItems, quests, c.World.Host.Level) : Paid(c, _dealTask) || c.Now - _stageAt >= DialogWait && DoneOnTake(c, _dealTask, key));
         var done = _dealAccept ? has || instant : !has;
         Status = _dealAccept ? $"задания: беру {_dealTask}" : $"задания: сдаю {_dealTask}";
         if (!done && c.Now - _stageAt < DealWait)
@@ -2199,7 +2229,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             _tries = 0;
             (_offers, _plan) = (null, null);
             // Мелькнёт в журнале и пропадёт, пока идёт разговор, — QueueTick увидит, что оно там было
-            if (_dealAccept && has && (_dealOnce || ByJournal(key, c.World.QuestsDone is null)))
+            if (_dealAccept && has && chain is null && (_dealOnce || ByJournal(key, c.World.QuestsDone is null)))
                 (_journalSeen[key], _journalPart[key]) = (null, _dealTask);
             else if (_dealOnce)
                 _queueRun?.Queue.MarkAsked(c.World.Host.Name, key, done: true);
@@ -2229,6 +2259,9 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             c.Send(new NpcDialogCloseAction());
             _stage = Stage.Idle;
             _tries = 0;
+            if (chain is not null)
+                return CircleFail(c, c.Executor.Control.Calls.QuestChecks([_dealTask]) is { Ok: true, Values: { Count: 1 } codes } && _dealAccept && QuestRefusals.Text(codes[0], Card(_dealTask)) is { } no
+                    ? no : $"NPC не {(_dealAccept ? "дал" : "принял")} {DealTries} раза");
             if (!_dealAccept && _reached.Remove(_dealTask))
             {
                 // «Дойти до места»: NPC не принял — на месте не засчитали; вернёмся туда, но не сразу
