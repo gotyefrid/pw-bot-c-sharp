@@ -75,6 +75,74 @@ public class PetKeeperTests
     }
 
     [Fact]
+    public void NeededForFight_PauseIsNeverLongerThanHalfMinute()
+    {
+        // Четыре случайных срыва — и пять минут без пета в бою: в бою дольше 30 с не ждём, долгие паузы — для спокойного времени
+        for (var i = 0; i < 4; i++)
+        {
+            Assert.Equal(SubmitStatus.Sent, Bring());
+            See(6);
+            See(300);
+        }
+        Assert.Equal(SubmitStatus.Sent, Bring());
+        See(6);
+        See(20);
+        _world.AddMob(0x80000002, "Кабан", 5, targetWid: FakeWorld.HostWid);
+        See(1);
+        Assert.Equal(SubmitStatus.Failed, Bring());
+        See(9);
+        Assert.Equal(30, FailAndPause());
+        See(6);
+        See(29);
+        Assert.Equal(SubmitStatus.Failed, Bring());
+        See(1);
+        Assert.Equal(SubmitStatus.Sent, Bring());
+    }
+
+    [Fact]
+    public void GatherWaitsOnlyForPet_TriesAgainSoon()
+    {
+        // Сбор ждёт пета у ресурса не дольше 20 с: пауза в 30 с оставила бы одну попытку
+        _c.PetAheadUntil = _c.Now.AddMinutes(1);
+        Assert.Equal(3, FailAndPause());
+        See(6);
+        See(2);
+        Assert.Equal(SubmitStatus.Failed, Bring());
+        See(1);
+        Assert.Equal(SubmitStatus.Sent, Bring());
+    }
+
+    [Fact]
+    public void FailureOfOnePetDoesNotHoldAnother()
+    {
+        // В полёте не призвался летающий, сели — наземного зовём сразу; у летающего пауза осталась
+        var bee = new PetInCage(2, 1, 0) { Habitat = Habitat.Air };
+        _world.SetPets(null, Wolf, bee);
+        See(1);
+        Assert.Equal(SubmitStatus.Sent, _c.Pet.Bring(_c, bee));
+        See(6);
+        Assert.Equal(SubmitStatus.Failed, _c.Pet.Bring(_c, bee));
+        Assert.Equal(SubmitStatus.Sent, Bring());
+        See(6);
+        Assert.Equal(SubmitStatus.Failed, Bring());
+        Assert.Equal(SubmitStatus.Failed, _c.Pet.Bring(_c, bee));
+    }
+
+    [Fact]
+    public void UrgentRecallIsNotHeldByPauseOfOrdinaryOne()
+    {
+        // Обычный отзыв не прошёл, и тут напал опасный: улетая, пета забираем; не вышло и срочно — не держим взлёт
+        _world.SetPets(1, Wolf);
+        See(1);
+        Assert.Equal(SubmitStatus.Sent, _c.Pet.Recall(_c));
+        See(5);
+        Assert.Equal(SubmitStatus.Failed, _c.Pet.Recall(_c));
+        Assert.Equal(SubmitStatus.Sent, _c.Pet.Dismiss(_c, ActionPriority.Urgent));
+        See(5);
+        Assert.Equal(SubmitStatus.Failed, _c.Pet.Dismiss(_c, ActionPriority.Urgent));
+    }
+
+    [Fact]
     public void MovedAwayOrSummoned_PauseIsOver()
     {
         Bring();

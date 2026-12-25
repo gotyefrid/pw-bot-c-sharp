@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using Notes.Core.Actions;
 using Notes.Core.Logging;
 using Notes.Core.Profiles;
@@ -26,8 +28,16 @@ public sealed class PetKeeper
     // Просили убрать — столько после просьбы не зовём (просят каждый ход, пока убрать нужно)
     private static readonly TimeSpan DismissKeeps = TimeSpan.FromSeconds(1);
 
-    private readonly Attempts _bring = new();
+    // Пет нужен для боя — дольше после неудачи не ждём: призыв мог сбить удар, а минуты без пета — это смерть
+    private static readonly TimeSpan NeededPause = TimeSpan.FromSeconds(30);
+    // Сбор стоит и ждёт только пета (не дольше 20 с): успеть попробовать ещё раз-другой
+    private static readonly TimeSpan AheadPause = TimeSpan.FromSeconds(3);
+
+    // Неудачи призыва — у каждой клетки свои: летающий не призвался — наземного после посадки зовём сразу. Срочный отзыв — отдельно:
+    // пауза обычного не должна оставить пета одного с опасным мобом
+    private readonly Dictionary<int, Attempts> _bring = [];
     private readonly Attempts _recall = new();
+    private readonly Attempts _urgent = new();
     private Position? _at;
     private MapInfo? _map;
     private DateTime _settled;
@@ -57,22 +67,33 @@ public sealed class PetKeeper
         if (_at is { } was && was.DistanceTo(host.Position) > Jumped || _map is not null && c.World.Map is { } map && map.Id != _map.Id)
         {
             _settled = c.Now + AfterJump;
-            _bring.Reset();
-            _recall.Reset();
+            Forget();
         }
         (_at, _map) = (host.Position, c.World.Map ?? _map);
 
-        var summoned = c.World.Pet is { IsSummoned: true };
-        (summoned ? _bring : _recall).Reset();
-        _bring.Moved(host.Position);
-        _recall.Moved(host.Position);
+        if (c.World.Pet is { IsSummoned: true })
+            _bring.Clear();
+        else
+        {
+            _recall.Reset();
+            _urgent.Reset();
+        }
+        foreach (var attempts in _bring.Values.Append(_recall).Append(_urgent))
+            attempts.Moved(host.Position);
         _calmSince = Needed(c) ? null : _calmSince ?? c.Now;
     }
+
+    /// <summary>Перс падает: «занято» — из-за этого, земля через секунду-другую.</summary>
+    public static bool Falling(BrainContext c) => c.Executor.Falling(c.World);
+
+    // Сколько самое большее ждать после неудачи: длинные паузы — только пока пет не нужен
+    private static TimeSpan Limit(BrainContext c)
+        => c.Fight.Busy || c.Aggressor is not null ? NeededPause : c.PetAhead ? AheadPause : Needed(c) ? NeededPause : TimeSpan.MaxValue;
 
     /// <summary>Пет нужен: живого — призвать, мёртвого — воскресить (готов ли скилл, проверяет просящий).</summary>
     public SubmitStatus Bring(BrainContext c, PetInCage pet)
     {
-        if (_bring.Paused(c.Now))
+        if (_bring.TryGetValue(pet.Cage, out var fails) && fails.Paused(c.Now, Limit(c)))
             return SubmitStatus.Failed;
         if (c.Now < _settled || c.Now - _dismissedAt < DismissKeeps || HandsBusy(c))
             return SubmitStatus.Busy;
@@ -80,7 +101,11 @@ public sealed class PetKeeper
     }
 
     /// <summary>Отошли на место, откуда пета должно быть можно призвать, — паузу после неудачи не ждать (счёт неудач остаётся).</summary>
-    public void TryHere() => _bring.Skip();
+    public void TryHere()
+    {
+        foreach (var attempts in _bring.Values)
+            attempts.Skip();
+    }
 
     /// <summary>Отозвать: сменить на другого или бой кончился.</summary>
     public SubmitStatus Recall(BrainContext c) => HandsBusy(c) ? SubmitStatus.Busy : Recall(c, ActionPriority.Normal);
@@ -95,28 +120,43 @@ public sealed class PetKeeper
         return priority != ActionPriority.Urgent && c.World.Pet is { IsSummoned: true } && HandsBusy(c) ? SubmitStatus.Busy : Recall(c, priority);
     }
 
+    private Attempts RecallsOf(ActionPriority priority) => priority == ActionPriority.Urgent ? _urgent : _recall;
+
     private SubmitStatus Recall(BrainContext c, ActionPriority priority)
-        => c.World.Pet is not { IsSummoned: true } || !c.Runner.Capabilities.Has(Capability.RecallPet) || _recall.Paused(c.Now)
+        => c.World.Pet is not { IsSummoned: true } || !c.Runner.Capabilities.Has(Capability.RecallPet) || RecallsOf(priority).Paused(c.Now, Limit(c))
             ? SubmitStatus.Failed
             : c.Send(new RecallPetAction { Priority = priority });
 
-    /// <summary>Итог любого действия (мозг). Не подтвердилось — пауза, с каждым разом длиннее.</summary>
+    /// <summary>
+    /// Итог любого действия (мозг). Призыв или отзыв не подтвердился — пауза, с каждым разом длиннее. У воскрешения паузы нет: каст сбили —
+    /// жмём снова сразу.
+    /// </summary>
     public void OnOutcome(BrainContext c, ActionOutcome outcome)
     {
         if (outcome.Status is not (ActionStatus.Rejected or ActionStatus.Timeout))
             return;
-        if (outcome.Action is SummonPetAction)
-            c.Log.Info($"Пет не призвался — на этом месте зову снова через {Text(_bring.Fail(c))}");
-        else if (outcome.Action is RecallPetAction)
-            c.Log.Info($"Пет не отозвался — пробую снова через {Text(_recall.Fail(c))}");
+        if (outcome.Action is SummonPetAction summon)
+        {
+            if (!_bring.TryGetValue(summon.Cage, out var fails))
+                _bring[summon.Cage] = fails = new Attempts();
+            c.Log.Info($"Пет не призвался — на этом месте зову снова через {Text(fails.Fail(c, Limit(c)))}");
+        }
+        else if (outcome.Action is RecallPetAction recall)
+            c.Log.Info($"Пет не отозвался — пробую снова через {Text(RecallsOf(recall.Priority).Fail(c, Limit(c)))}");
     }
 
     private static string Text(TimeSpan pause) => pause < TimeSpan.FromMinutes(1) ? $"{pause.TotalSeconds:0} с" : $"{pause.TotalMinutes:0} мин";
 
+    private void Forget()
+    {
+        _bring.Clear();
+        _recall.Reset();
+        _urgent.Reset();
+    }
+
     public void Reset()
     {
-        _bring.Reset();
-        _recall.Reset();
+        Forget();
         (_at, _map, _settled, _dismissedAt, _calmSince) = (null, null, default, null, null);
     }
 
@@ -128,19 +168,23 @@ public sealed class PetKeeper
         private const float Away = 20f;
 
         private int _fails;
-        private DateTime _until;
+        private DateTime _failedAt;
+        private TimeSpan _pause;
         private Position _at;
 
-        public bool Paused(DateTime now) => now < _until;
+        // Ждать не больше limit: понадобился посреди долгой паузы — считаем от неудачи
+        public bool Paused(DateTime now, TimeSpan limit) => now - _failedAt < Shorter(limit);
 
-        public TimeSpan Fail(BrainContext c)
+        public TimeSpan Fail(BrainContext c, TimeSpan limit)
         {
-            var pause = Pauses[Math.Min(_fails++, Pauses.Length - 1)];
-            (_until, _at) = (c.Now + pause, c.World.Host.Position);
-            return pause;
+            _pause = Pauses[Math.Min(_fails++, Pauses.Length - 1)];
+            (_failedAt, _at) = (c.Now, c.World.Host.Position);
+            return Shorter(limit);
         }
 
-        public void Skip() => _until = default;
+        private TimeSpan Shorter(TimeSpan limit) => _pause < limit ? _pause : limit;
+
+        public void Skip() => _pause = default;
 
         public void Moved(Position to)
         {
@@ -148,6 +192,6 @@ public sealed class PetKeeper
                 Reset();
         }
 
-        public void Reset() => (_fails, _until) = (0, default);
+        public void Reset() => (_fails, _pause) = (0, default);
     }
 }

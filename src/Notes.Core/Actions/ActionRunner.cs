@@ -169,6 +169,13 @@ public sealed class ActionRunner(GameControl control, ILogger log) : IPendingAct
     // Падает ли — ради действий, которые в падении не проходят (NeedsFooting)
     private readonly FallWatch _fall = new();
 
+    /// <summary>Перс падает: действия, которым нужна земля (<see cref="GameAction.NeedsFooting"/>), получат «занято».</summary>
+    public bool Falling(WorldState now)
+    {
+        lock (_lock)
+            return _fall.See(now);
+    }
+
     public string? BodyBusy(WorldState now)
         => BodyAction is { } action ? action.Name
             : Casting(now) ? "персонаж кастует"
