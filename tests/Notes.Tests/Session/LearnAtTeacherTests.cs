@@ -42,13 +42,13 @@ public class LearnAtTeacherTests
             string.Join("; ", client.Asked) + "\n" + string.Join("\n", client.Log.Snapshot().Select(e => $"{e.Level} {e.Message}")));
     }
 
-    // Двое в группе, «Выполнение квестов»: поход объявляет общее табло, учатся оба, группа заканчивает поход вместе
+    // Двое в группе, «Выполнение квестов»: поход объявляет общее табло, учатся оба, группа заканчивает поход вместе.
+    // Номер группы у каждого сервера свой: табло одно на процесс, и «стоп» первой группы (очередь пуста) остановил бы вторую
     [Theory]
-    [InlineData("pwclassic136")]
-    [InlineData("comeback136")]
-    public void Group_of_two_learns_together(string server)
+    [InlineData("pwclassic136", "7001")]
+    [InlineData("comeback136", "7002")]
+    public void Group_of_two_learns_together(string server, string group)
     {
-        const string group = "7001";
         string[] nicks = ["Первый" + server, "Второй" + server];
         using var first = new TeacherClient(server, Teacher, nicks[0]);
         using var second = new TeacherClient(server, Teacher, nicks[1]);
