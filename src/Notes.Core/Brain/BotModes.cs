@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using Notes.Core.Actions;
+using Notes.Core.Brain.Develop;
 using Notes.Core.Brain.Follow;
 using Notes.Core.Brain.Group;
 using Notes.Core.Brain.Team;
@@ -60,6 +61,7 @@ public static class BotModes
     };
 
     // Сторож пати стоит первым в каждом режиме: группа окна держит пати у запущенного бота, чем бы он ни занимался (хода не занимает)
+    // За ним — очки по кнопке «Вложить сейчас»: тоже в каждом режиме и тоже хода не занимают
     private static PartyKeeperBehavior Keeper(LeaderBoard? leaders, GroupBoard? groups) => new(leaders ?? LeaderBoard.Shared, groups ?? GroupBoard.Shared);
 
     /// <summary>Собрать режим: мозг (<see cref="BotBrain"/>) один, режимы отличаются набором поведений и их порядком.</summary>
@@ -129,7 +131,7 @@ public static class BotModes
     private static BotBrain Clicker(BrainContext context, PartyKeeperBehavior keeper)
     {
         var clicker = new ClickerBehavior();
-        return new BotBrain(context, [keeper, clicker], main: clicker);
+        return new BotBrain(context, [keeper, new StatOrderBehavior(), clicker], main: clicker);
     }
 
     /// <summary>
@@ -157,7 +159,7 @@ public static class BotModes
         var heal = new PartyHealBehavior(leaders, c => GroupOf(c) is { Length: > 0 } group
                                                        && team.Of(groups.Members(group).Select(m => m.Nick), c.Now).Count >= 2);
         return new BotBrain(context,
-            [new PartyKeeperBehavior(leaders, groups), new DeathReturnBehavior(reviveOnly: c => GroupOf(c).Length > 0, revival: revival),
+            [new PartyKeeperBehavior(leaders, groups), new StatOrderBehavior(), new DeathReturnBehavior(reviveOnly: c => GroupOf(c).Length > 0, revival: revival),
              new SurvivalBehavior(), heal, new PartyBuffBehavior(), new RepairBehavior(_ => null, _ => null, bagOnly: true), new UselessCastBehavior(), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(), new MeditationBehavior(), new TicketBehavior(), new StashBehavior(), new SellBehavior(), new PotionStockBehavior(), new WearBestBehavior(), new DevelopBehavior(team: team, groups: groups),
              new CombatBehavior(defendOnly: true), new LootBehavior(),
              new GameDialogBehavior(), quests],
@@ -178,7 +180,7 @@ public static class BotModes
     {
         var follow = new FollowBehavior(leaders);
         return new BotBrain(context,
-            [keeper, new FollowJumpBehavior(leaders), new FollowFlightBehavior(leaders), new SurvivalBehavior(), new FollowPortalBehavior(leaders), new PartyBuffBehavior(), new UselessCastBehavior(), new PetSkillBehavior(), new PetBehavior(), new TicketBehavior(), new CombatBehavior(defendOnly: true),
+            [keeper, new StatOrderBehavior(), new FollowJumpBehavior(leaders), new FollowFlightBehavior(leaders), new SurvivalBehavior(), new FollowPortalBehavior(leaders), new PartyBuffBehavior(), new UselessCastBehavior(), new PetSkillBehavior(), new PetBehavior(), new TicketBehavior(), new CombatBehavior(defendOnly: true),
              new LootBehavior(), new FollowTeleportBehavior(leaders), new AssistBehavior(leaders), new FollowQuestBehavior(leaders, quests), new FollowSkillsBehavior(leaders), new GameDialogBehavior(), follow],
             main: follow);
     }
@@ -197,7 +199,7 @@ public static class BotModes
         var combat = new CombatBehavior(area: home.InArea);
         var afterDeath = new DeathReturnBehavior(home.FarmSpot);
         return new BotBrain(context,
-            [keeper, home, afterDeath, new RepairBehavior(home.FarmSpot, SavedRepairNpc), new StartTripBehavior(home), new ExpDrainBehavior(new DeathDrain(afterDeath), home.FarmSpot), new SurvivalBehavior(), new PartyBuffBehavior(), new UselessCastBehavior(), new FarmStanceBehavior(home), new PetSkillBehavior(), new PetBehavior(home.Center, airPost: c => home.HostInArea(c, c.World.Host.Position)), new MeditationBehavior(home.FarmSpot, MeditationPoint), new TicketBehavior(), new StashBehavior(), new SellBehavior(), new PotionStockBehavior(), new WearBestBehavior(), new DevelopBehavior(home: home.FarmSpot, stay: NotFromGroup(groups)), new GatherBehavior(tools, new FarmAreaScope(home)),
+            [keeper, new StatOrderBehavior(), home, afterDeath, new RepairBehavior(home.FarmSpot, SavedRepairNpc), new StartTripBehavior(home), new ExpDrainBehavior(new DeathDrain(afterDeath), home.FarmSpot), new SurvivalBehavior(), new PartyBuffBehavior(), new UselessCastBehavior(), new FarmStanceBehavior(home), new PetSkillBehavior(), new PetBehavior(home.Center, airPost: c => home.HostInArea(c, c.World.Host.Position)), new MeditationBehavior(home.FarmSpot, MeditationPoint), new TicketBehavior(), new StashBehavior(), new SellBehavior(), new PotionStockBehavior(), new WearBestBehavior(), new DevelopBehavior(home: home.FarmSpot, stay: NotFromGroup(groups)), new GatherBehavior(tools, new FarmAreaScope(home)),
              combat, new LootBehavior(), new ReturnBehavior(home)],
             main: combat);
     }
@@ -214,7 +216,7 @@ public static class BotModes
         var combat = new CombatBehavior(defendOnly: true, leaveDangerous: true);
         var route = new RouteBehavior(tools, routeStart);
         return new BotBrain(context,
-            [keeper, new DeathReturnBehavior(route.AfterDeath), new RepairBehavior(_ => null, SavedRepairNpc), new SurvivalBehavior(), new UselessCastBehavior(), new EscapeBehavior(route), new PartyBuffBehavior(), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(stepAside: true),
+            [keeper, new StatOrderBehavior(), new DeathReturnBehavior(route.AfterDeath), new RepairBehavior(_ => null, SavedRepairNpc), new SurvivalBehavior(), new UselessCastBehavior(), new EscapeBehavior(route), new PartyBuffBehavior(), new FightStanceBehavior(), new PetSkillBehavior(), new PetBehavior(stepAside: true),
              new MeditationBehavior(seat: MeditationPoint), new TicketBehavior(), new StashBehavior(), new GatherBehavior(tools, route, petAhead: true), combat, new LootBehavior(), route],
             main: combat);
     }

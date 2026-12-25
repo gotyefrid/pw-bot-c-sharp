@@ -1,0 +1,249 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using Notes.Core.Actions;
+using Notes.Core.Brain;
+using Notes.Core.Brain.Develop;
+using Notes.Core.GameFiles;
+using Notes.Core.Logging;
+using Notes.Core.Profiles;
+using Notes.Core.Session;
+using Notes.Core.Settings;
+using Notes.Core.World;
+using Notes.Tests.Fakes;
+using Xunit;
+
+namespace Notes.Tests.Brain;
+
+// Кнопка «Вложить сейчас»
+public sealed class StatSpendTests
+{
+    // Свои и свободные сходятся с уровнем: 44 + 5 + 19 + 7 + 5 = 80; топор 13-го — сила 20, ловкость 11
+    private readonly FakeWorld _world = new() { Class = 4, Level = 13, StatPoints = 5, Stats = new HostStats(44, 5, 19, 7) };
+    private readonly List<GearInfo> _gear =
+        [new(1, "Топор", GearKind.Weapon, 0) { Group = 9, Level = 13, Classes = 1u << 4, Strength = 20, Agility = 11 }];
+    private static readonly RewardGearData ClassGear = new() { HeavyArmor = [127], HeavyClasses = [4], ClassWeapons = new() { [4] = [9] } };
+    private static readonly HostStats ByGear = new(0, 0, 1, 4);
+    private readonly BotSettings _settings = new();
+    private readonly List<LogEntry> _log = [];
+    private readonly StatSpend _spend;
+    private readonly List<HostStats> _sent = [];
+    private AgentResult _answer = new(true, "");
+
+    private sealed class ListSink(List<LogEntry> entries) : ILogSink
+    {
+        public void Write(LogEntry entry) => entries.Add(entry);
+    }
+
+    public StatSpendTests() => _spend = new StatSpend(new Logger().AddSink(new ListSink(_log)).For("окно"));
+
+    private StatStep Step(WorldState w) => StatStep.Of(_settings.Develop, w, _ => [], () => _gear, ClassGear, "сервер");
+
+    private void Look(double seconds = 0.5) => _spend.Look(_world.Wait(seconds).Snapshot(), Step);
+
+    private void Settle()
+    {
+        Look();
+        Look(3);
+    }
+
+    private Task Press(Func<string, bool>? confirm = null) => _spend.Press(confirm, (add, _) =>
+    {
+        _sent.Add(add);
+        return Task.FromResult(_answer);
+    }, () => { });
+
+    private void OwnPlan(params StatGoal[] goals)
+    {
+        (_settings.Develop.OwnPlan, _settings.Develop.StatGoals) = (true, [.. goals]);
+        StatPlan.KeepStart(_settings.Develop, StatPlan.Now(_world.Snapshot(), _ => []), "сервер");
+    }
+
+    // Галочка выключена — вкладывает и её не трогает; старым снимком второй раз не нажать
+    [Fact]
+    public async Task ByGear_AutoOff_Invested_Once()
+    {
+        Look();
+        Assert.False(_spend.Ready);
+        Look(3);
+        Assert.True(_spend.Ready);
+        Assert.StartsWith("Сейчас вложу: сила +1, ловкость +4 — под вещи", _spend.Note.Text);
+
+        await Press();
+        Assert.Equal([ByGear], _sent);
+        Assert.False(_settings.Develop.AutoStats);
+        Assert.Equal(new DevelopNote("Вложено: сила +1, ловкость +4", DevelopNoteKind.Doing), _spend.Note);
+        Assert.Contains(_log, e => e.Message.StartsWith("Вложено кнопкой: сила +1, ловкость +4"));
+        Look();
+        await Press();
+        Assert.Single(_sent);
+
+        (_world.StatPoints, _world.Stats) = (0, new HostStats(44, 5, 20, 11));
+        Settle();
+        Assert.False(_spend.Ready);
+        Assert.Equal("Вложено: сила +1, ловкость +4", _spend.Note.Text);
+        Look(60);
+        Assert.Equal("Свободных очков нет", _spend.Note.Text);
+        // Новый уровень — снова что вложить
+        (_world.Level, _world.StatPoints) = (14, 5);
+        Settle();
+        Assert.StartsWith("Сейчас вложу: выносливость +5", _spend.Note.Text);
+    }
+
+    [Fact]
+    public async Task OwnPlan_OnlyLine_RestStaysFree()
+    {
+        OwnPlan(new StatGoal { Level = 23, Strength = 39, Agility = 17, Vitality = 5, Energy = 5 });
+        Settle();
+        Assert.False(_spend.Ready);
+        Assert.Equal("Своя раскачка. На 14-м вложу: сила +2, ловкость +1", _spend.Note.Text);
+        (_world.Level, _world.StatPoints) = (14, 10);
+        Settle();
+        await Press();
+        Assert.Equal([new HostStats(0, 0, 2, 1)], _sent);
+    }
+
+    [Fact]
+    public async Task Question_NumbersAndNo()
+    {
+        Settle();
+        string? asked = null;
+        await Press(q => (asked = q) is null);
+        Assert.Empty(_sent);
+        Assert.True(_spend.Ready);
+        Assert.StartsWith("Вложить сейчас очки: 5.\n\nКуда: сила +1, ловкость +4 — под вещи", asked);
+        await Press(_ => true);
+        Assert.Single(_sent);
+    }
+
+    // Пока висел вопрос, бот вложил сам
+    [Fact]
+    public async Task ChangedWhileAsking_NotSent()
+    {
+        Settle();
+        await Press(_ =>
+        {
+            (_world.StatPoints, _world.Stats) = (0, new HostStats(44, 5, 20, 11));
+            Look();
+            return true;
+        });
+        Assert.Empty(_sent);
+        Assert.Contains("нажмите ещё раз", _spend.Note.Text);
+    }
+
+    [Fact]
+    public async Task Failed_ShownAndLogged_UnsureWaits()
+    {
+        Settle();
+        _answer = new AgentResult(false, "нет ответа") { Unsure = true };
+        await Press();
+        Settle();
+        Assert.Equal(new DevelopNote("Очки вложить не вышло: нет ответа", DevelopNoteKind.Problem), _spend.Note);
+        Assert.Contains(_log, e => e.Level == LogLevel.Warning && e.Message.Contains("нет ответа"));
+    }
+
+    [Fact]
+    public void WhyNot()
+    {
+        _spend.Look(null, Step);
+        Assert.False(_spend.Ready);
+        Assert.Contains("когда персонаж в игре", _spend.Note.Text);
+        OwnPlan();
+        Settle();
+        Assert.False(_spend.Ready);
+        Assert.Contains("нет ни одной цели", _spend.Note.Text);
+        _world.StatPoints = 0;
+        Settle();
+        Assert.False(_spend.Ready);
+        Assert.Equal("Свободных очков нет", _spend.Note.Text);
+    }
+
+    // ---- бот работает ----
+
+    private readonly FakeActions _actions = new();
+
+    private IBotRunner Brain(BotMode mode)
+    {
+        _settings.Target.KillMobs = false;
+        _settings.Pet.Enabled = false;
+        _settings.Potions.MpPercent = 0;
+        return BotModes.Create(mode, new ActionRunner(new GameControl(_actions), NullLogger.Instance), new ClassSkills(), _settings,
+            NullLogger.Instance, random: new Random(1), quests: new QuestGuide(new GuidePoints(new Dictionary<int, List<Position>>())),
+            catalog: () => new GearCatalog(_ => null, _ => [], _ => 0, All: () => _gear), rewardGear: ClassGear);
+    }
+
+    private IEnumerable<string> Stats => _actions.Calls.Where(c => c.StartsWith("stats"));
+
+    private Task<AgentResult> Order(IBotRunner brain, HostState from)
+        => brain.Part<StatOrderBehavior>()!.Order(new AddStatsAction(0, 0, 1, 4, from));
+
+    private void Tick(IBotRunner brain, int times = 1)
+    {
+        for (var i = 0; i < times; i++)
+            brain.Tick(_world.Wait(0.5).Snapshot());
+    }
+
+    [Theory]
+    [InlineData(BotMode.FarmMobs)]
+    [InlineData(BotMode.GatherResources)]
+    [InlineData(BotMode.Clicker)]
+    [InlineData(BotMode.LevelUp)]
+    [InlineData(BotMode.Follow)]
+    public void Running_EveryMode_AutoOff(BotMode mode)
+    {
+        var brain = Brain(mode);
+        var done = Order(brain, _world.Snapshot().Host);
+        Tick(brain);
+        Assert.Equal(["stats 0 0 1 4"], Stats);
+        Assert.False(done.IsCompleted);
+        (_world.StatPoints, _world.Stats) = (0, new HostStats(44, 5, 20, 11));
+        Tick(brain);
+        Assert.True(done.Result.Ok);
+    }
+
+    // Нажали, когда бот уже вкладывает сам, — и наоборот: очки уходят один раз
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Running_WithAuto_Once(bool botFirst)
+    {
+        _settings.Develop.AutoStats = true;
+        var brain = Brain(BotMode.LevelUp);
+        var from = _world.Snapshot().Host;
+        Tick(brain, botFirst ? 7 : 6);
+        Assert.Equal(botFirst ? 1 : 0, Stats.Count());
+        var done = Order(brain, from);
+        Tick(brain, 3);
+        Assert.Single(Stats);
+        (_world.StatPoints, _world.Stats) = (0, new HostStats(44, 5, 20, 11));
+        Tick(brain, 10);
+        Assert.Single(Stats);
+        Assert.Equal(!botFirst, done.Result.Ok);
+    }
+
+    // Игра не ответила — пакет ещё может дойти: ни бот, ни вторая кнопка минуту не повторяют
+    [Fact]
+    public void Running_NoAnswer_NobodyRepeats()
+    {
+        _settings.Develop.AutoStats = true;
+        var brain = Brain(BotMode.LevelUp);
+        var done = Order(brain, _world.Snapshot().Host);
+        Tick(brain, 20);
+        Assert.True(done.Result is { Ok: false, Unsure: true });
+        var again = Order(brain, _world.Snapshot().Host);
+        Tick(brain, 10);
+        Assert.False(again.Result.Ok);
+        Assert.Single(Stats);
+    }
+
+    [Fact]
+    public void Running_Stopped_Answered()
+    {
+        var brain = Brain(BotMode.LevelUp);
+        var done = Order(brain, _world.Snapshot().Host);
+        brain.Reset();
+        Assert.False(done.Result.Ok);
+        Assert.Empty(Stats);
+    }
+}

@@ -234,6 +234,9 @@ public sealed class BrainContext
 
     public DateTime Now => World.Time;
 
+    /// <summary>Очки характеристик игра не приняла: до этого времени не вкладываем снова — ни сами, ни по кнопке.</summary>
+    public DateTime StatsRetryAt { get; set; }
+
     /// <summary>Перс и вода: плывёт или стоит в воде (по файлам клиента — и мелкой, которую память не показывает). Ставит мозг перед ходом.</summary>
     public WaterHere Water { get; internal set; } = WaterHere.Dry;
 

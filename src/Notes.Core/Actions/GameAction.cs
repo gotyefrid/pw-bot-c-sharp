@@ -1055,7 +1055,8 @@ public sealed class EquipItemAction(InventoryItem item, int equipSlot) : GameAct
 /// Вложить свободные очки в характеристики. Подтверждение — свободных очков стало меньше на вложенное (без поля — характеристики
 /// выросли).
 /// </summary>
-public sealed class AddStatsAction(int vitality, int energy, int strength, int agility) : GameAction
+/// <param name="from">Персонаж, для которого считали: уровень, очки или характеристики уже другие — не отправлять; null — не сверять.</param>
+public sealed class AddStatsAction(int vitality, int energy, int strength, int agility, HostState? from = null) : GameAction
 {
     public override string Name => $"характеристики: +{vitality} внсл, +{energy} интл, +{strength} сила, +{agility} ловк";
     public override ActionSlot Slot => ActionSlot.Bank;
@@ -1066,6 +1067,8 @@ public sealed class AddStatsAction(int vitality, int energy, int strength, int a
 
     public override string? Precondition(WorldState now)
         => Total <= 0 ? "нечего вкладывать"
+            : from is not null && (from.Name, from.Level, from.StatPoints, from.Stats) != (now.Host.Name, now.Host.Level, now.Host.StatPoints, now.Host.Stats)
+                ? "характеристики уже другие (бот вложил сам или сменился уровень)"
             : now.Host.StatPoints is { } free && free < Total ? $"свободных очков {free}, а вложить {Total}" : null;
 
     public override CallResult Send(GameControl control, WorldState now) => control.Calls.AddStats(vitality, energy, strength, agility);

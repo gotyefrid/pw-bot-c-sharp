@@ -34,7 +34,12 @@ public static class StatQuestions
         if (points <= 0)
             return null;
         return $"{(running ? "Бот сразу вложит" : "После «Старт» бот сразу вложит")} {(own ? "очки по своей раскачке" : "все свободные очки")}"
-            + (points is null ? "" : $": {points}") + $".\n\n{(where is null ? "Куда: под вещи своего класса, остальное — в выносливость" : $"Куда: {where}")}.\n\n"
-            + "Вернуть их будет нельзя. Продолжить?";
+            + (points is null ? "" : $": {points}") + Where(where ?? "под вещи своего класса, остальное — в выносливость");
     }
+
+    /// <summary>Перед «Вложить сейчас», пока на вложение не соглашались (галочка «Вкладывать очки сам» выключена).</summary>
+    public static string Now(HostStats add, string why)
+        => $"Вложить сейчас очки: {add.Strength + add.Agility + add.Vitality + add.Energy}" + Where(StatBuild.Text(add) + why);
+
+    private static string Where(string where) => $".\n\nКуда: {where}.\n\nВернуть их будет нельзя. Продолжить?";
 }

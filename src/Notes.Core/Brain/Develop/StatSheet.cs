@@ -78,8 +78,8 @@ public sealed class StatSheet
     {
         var host = world?.Host;
         var note = !settings.AutoStats ? new DevelopNote("Очки не трогаю — распределяете сами", DevelopNoteKind.Idle)
-            : !running ? new DevelopNote("Бот стоит — очки вкладываю только в работе («Выполнение квестов», «Бить мобов»)", DevelopNoteKind.Idle)
-            : behaviorNote ?? new DevelopNote("В этом режиме очки не вкладываю — только в «Выполнении квестов» и «Бить мобов»", DevelopNoteKind.Idle);
+            : !running ? new DevelopNote("Бот стоит — сам вложу в работе («Выполнение квестов», «Бить мобов»), сейчас — кнопкой «Вложить сейчас»", DevelopNoteKind.Idle)
+            : behaviorNote ?? new DevelopNote("В этом режиме сам очки не вкладываю (только в «Выполнении квестов» и «Бить мобов») — есть кнопка «Вложить сейчас»", DevelopNoteKind.Idle);
         if (host?.Class is not { } cls)
             return new StatSheet { Problem = "покажу, когда подключится персонаж (нужен его класс)", Note = note };
         var floor = StatFloor.For(gear, cls, classGear);

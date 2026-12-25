@@ -1,10 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Media;
 using Notes.App.Mvvm;
 using Notes.Core.Brain.Develop;
+using Notes.Core.Logging;
+using Notes.Core.Session;
 using Notes.Core.Settings;
 using Notes.Core.World;
 
@@ -32,6 +35,8 @@ public sealed class DevelopPanel : ObservableObject
     private readonly Func<string, bool> _owns;
     private readonly Func<string> _server;
     private readonly Func<string, bool> _confirm;
+    private readonly Func<HostStats, HostState, Task<AgentResult>> _invest;
+    private readonly StatSpend _spend;
     private string? _shown;
     // Окно «Своя раскачка» открыто
     private StatPlanPanel? _editing;
@@ -39,7 +44,8 @@ public sealed class DevelopPanel : ObservableObject
     public DevelopPanel(Func<BotSettings> settings, Action edited, Func<WorldState?>? world = null,
         Func<Func<InventoryItem, IEnumerable<string>>?>? addons = null, Func<bool>? running = null, Func<DevelopNote?>? note = null,
         Func<DevelopNote?>? skillNote = null, Func<(IReadOnlyList<GearInfo> All, Core.Profiles.RewardGearData Classes)?>? gear = null,
-        Func<string, bool>? owns = null, Func<string>? server = null, Func<string, bool>? confirm = null)
+        Func<string, bool>? owns = null, Func<string>? server = null, Func<string, bool>? confirm = null,
+        Func<HostStats, HostState, Task<AgentResult>>? invest = null, ILogger? log = null)
     {
         _settings = settings;
         _edited = edited;
@@ -52,6 +58,8 @@ public sealed class DevelopPanel : ObservableObject
         _owns = owns ?? (_ => true);
         _server = server ?? (() => "");
         _confirm = confirm ?? (_ => true);
+        _invest = invest ?? ((_, _) => Task.FromResult(new AgentResult(false, "клиент не подключён")));
+        _spend = new StatSpend(log ?? NullLogger.Instance);
         Refresh();
     }
 
@@ -104,6 +112,18 @@ public sealed class DevelopPanel : ObservableObject
         System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(new Action(Rebind));
         return false;
     }
+
+    // ---- «Вложить сейчас» ----
+
+    public bool CanSpend => _spend.Ready;
+    /// <summary>Что вложит кнопка, почему нельзя или чем кончилось; то же, что в строке бота, второй раз не пишем.</summary>
+    public string SpendText => OwnPlan && _spend.Note.Text == Note ? "" : _spend.Note.Text;
+    public bool HasSpendText => SpendText.Length > 0;
+    public DevelopNoteKind SpendKind => _spend.Note.Kind;
+
+    /// <summary>Вложить столько, сколько вложил бы бот; галочку не трогаем, без неё — спросить: вложенное не вернуть.</summary>
+    public Task Spend()
+        => _spend.Press(AutoStats ? null : _confirm, (add, world) => _invest(add, world.Host), Refresh);
 
     private StatSheet Sheet()
     {
@@ -258,11 +278,13 @@ public sealed class DevelopPanel : ObservableObject
                 .Select(l => new PlanLine(PlanText(l.Goal), $"({l.Text})", l.Kind)).ToList();
         _editing?.Refresh();
 
+        _spend.Look(CanPlan ? _world() : null, w =>
+            StatStep.Of(develop, w, _addons(), () => _gear()?.All, _gear()?.Classes, _server()));
         var sheet = Sheet();
         var skill = !_settings().Develop.AutoSkills ? new DevelopNote("Выключено — скиллы учите сами", DevelopNoteKind.Idle)
             : !_running() ? new DevelopNote("Бот стоит — скиллы учу только в работе", DevelopNoteKind.Idle)
             : _skillNote() ?? new DevelopNote("Скиллы: жду своей очереди (вне боя и разговора с NPC)", DevelopNoteKind.Waiting);
-        var key = string.Join("|", develop.OwnPlan, CanPlan, string.Join(";", PlanLines), KeepMoneyHint, LearnEveryHint, skill.Text, skill.Kind, sheet.Problem, sheet.Level, sheet.Free, sheet.OwnUnknown, sheet.Next, sheet.Note,
+        var key = string.Join("|", _spend.Ready, _spend.Note, develop.OwnPlan, CanPlan, string.Join(";", PlanLines), KeepMoneyHint, LearnEveryHint, skill.Text, skill.Kind, sheet.Problem, sheet.Level, sheet.Free, sheet.OwnUnknown, sheet.Next, sheet.Note,
             string.Join(";", sheet.Lines), string.Join(";", sheet.Levels));
         if (key == _shown)
             return;

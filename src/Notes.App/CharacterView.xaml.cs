@@ -212,6 +212,9 @@ public partial class CharacterView : UserControl
         _develop.Show();
     }
 
+    // «Развитие → Вложить сейчас»
+    private async void SpendStats(object sender, RoutedEventArgs e) => await _model.Develop.Spend();
+
     // «Развитие → Настроить»: цели своей раскачки; в настройки — только по «Готово»
     private void OpenStatPlan(object sender, RoutedEventArgs e)
     {
