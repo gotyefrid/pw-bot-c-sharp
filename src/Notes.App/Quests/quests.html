@@ -855,19 +855,21 @@
       if (r.reputation) parts.push("репутация " + fmtNum(r.reputation));
       return parts.join(", ");
     }
-    // Сообщение под вкладками: сделано (зелёное) или что не так (красное); само гаснет
+    // Сообщение под вкладками: сделано (зелёное) или что не так (красное); само гаснет;
+    // keep — висит до следующего нажатия или выбора
     let msgTimer = null;
-    function showMsg(text, bad) {
+    function showMsg(text, bad, keep) {
       const m = $("msg");
       m.textContent = text;
       m.className = "msg" + (bad ? " bad" : "");
       m.hidden = false;
       clearTimeout(msgTimer);
-      msgTimer = setTimeout(() => { m.hidden = true; }, bad ? 10000 : 5000);
+      if (!keep) msgTimer = setTimeout(() => { m.hidden = true; }, bad ? 10000 : 5000);
     }
 
-    // Команда боту: ответ с ошибкой — строкой под вкладками; после успеха сразу перечитываем состояние
-    async function send(body, button, command) {
+    // Команда боту: ответ с ошибкой — строкой под вкладками; после успеха сразу перечитываем состояние.
+    // onReply — ответ пришёл, состояние ещё не перечитано
+    async function send(body, button, command, onReply) {
       if (button) button.disabled = true;
       try {
         const r = await fetch("/command", {
@@ -877,7 +879,9 @@
           body: JSON.stringify(Object.assign({ command: command || "quest_rule", for: state.for }, !command && state.who ? { who: state.who } : {}, body)),
         });
         const j = await r.json().catch(() => ({ ok: false, error: "HTTP " + r.status }));
-        showMsg(j.ok ? (j.result && j.result.done) || "Готово" : (j.error || "HTTP " + r.status), !j.ok || !!(j.result && j.result.bad));
+        const bad = !!(j.result && j.result.bad);
+        showMsg(j.ok ? (j.result && j.result.done) || "Готово" : (j.error || "HTTP " + r.status), !j.ok || bad, bad);
+        if (onReply) onReply(j);
         // Не вышло — страницу сразу по состоянию бота: строка, перетащенная мышью, не остаётся на месте, куда она не встала
         if (!j.ok) state.key = null;
         await tick();
@@ -1724,8 +1728,18 @@
     // Страница группы целиком: выбрана «Вся группа» и в заданиях хотя бы двое или боты стоят — прикидка очереди (иначе — страница персонажа)
     function groupMode(s) { const t = teamOf(s); return !state.who && !!t && t.state !== "idle"; }
     function roleOf(t, nick) { return t && t.step ? (t.step.roles || []).find(r => r.nick === nick) : null; }
-    function pick(who) { state.who = who; state.key = null; state.askRemove = null; syncUrl(); tick(); }
-    function choose(f) { state.for = f; state.who = null; state.lastGroup = null; state.key = null; state.askRemove = null; syncUrl(); tick(); }
+    function pick(who) { state.who = who; reselect(); }
+    function choose(f) { state.for = f; state.who = null; state.lastGroup = null; reselect(); }
+    // Пока нет ответа по новому выбору, «Старт» и «Стоп» погашены: на странице ещё прежний персонаж
+    function reselect() {
+      state.key = null;
+      state.askRemove = null;
+      state.stale = true;
+      $("msg").hidden = true;
+      if (state.data) renderRun(state.data);
+      syncUrl();
+      tick();
+    }
 
     // Выбор вверху: группы (♛ — лидер) и персонажи вне групп; без подключённого клиента — серые, показывать нечего
     function renderPick(s) {
@@ -1758,7 +1772,7 @@
       const r = s.run;
       show("runbar", !!r);
       if (!r) return;
-      const group = !r.who, idle = state.running || state.offline;
+      const group = !r.who, idle = state.running || state.stale || state.offline;
       setText("runStart", group ? "Старт группы" : "Старт");
       setText("runStop", group ? "Стоп группы" : "Стоп");
       $("runStart").disabled = idle || !r.canStart;
@@ -1773,11 +1787,18 @@
     }
     async function run(what) {
       const r = state.data && state.data.run;
-      if (!r || state.running) return;
+      if (!r || state.running || state.stale) return;
       state.running = true;
       renderRun(state.data);
       try {
-        await send({ do: what, for: r.for, who: r.for.indexOf("group:") === 0 ? r.who : null }, null, "quest_run");
+        const who = r.for.indexOf("group:") === 0 ? r.who : null;
+        // Кнопки — сразу по ответу: «Стоп» после «Старт» не ждёт, пока соберётся всё состояние
+        await send({ do: what, for: r.for, who: who, members: r.members.map(m => m.nick) }, null, "quest_run", j => {
+          const now = state.data.run;
+          if (j.ok && now && now.for === r.for && now.who === r.who) state.data.run = j.result.run;
+          state.running = false;
+          renderRun(state.data);
+        });
       } finally {
         state.running = false;
         renderRun(state.data);
@@ -2270,6 +2291,7 @@
         }
         state.key = key;
         const focused = focusKey(document.activeElement);
+        state.stale = false;
         render(data);
         refocus(focused);
         showTip();

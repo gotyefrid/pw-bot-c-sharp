@@ -22,7 +22,7 @@ internal sealed class GroupHost(Func<IReadOnlyList<CharacterTab>> tabs) : IGroup
     public IReadOnlyList<GroupTabInfo> Tabs => tabs().Select(t => new GroupTabInfo(t.CharacterNick is { Length: > 0 } nick ? nick : null,
         t.SelectedServer.Id, t.SelectedServer.Name, t.IsConnected, t.IsRunning, t.IsStopping,
         t.SelectedServer.Capabilities.Has(Capability.Party), t.SelectedServer.Capabilities.Has(Capability.PartyLeader),
-        t.InWorld, t.Mode, t.BotState)).ToList();
+        t.InWorld, t.Mode, t.BotState, t.IsReconnecting)).ToList();
 
     private CharacterTab? Of(string? nick)
         => nick is null ? null : tabs().FirstOrDefault(t => string.Equals(t.CharacterNick, nick, StringComparison.OrdinalIgnoreCase));

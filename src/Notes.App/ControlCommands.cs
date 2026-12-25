@@ -109,7 +109,7 @@ internal sealed class ControlCommands
     internal static JToken Stop((CharacterTab Tab, int Number) at)
     {
         var tab = at.Tab;
-        if (!tab.IsRunning)
+        if (!tab.IsRunning && !tab.IsReconnecting)
             throw new ControlException(tab.IsStopping ? $"{tab.TabTitle}: бот уже останавливается" : $"{tab.TabTitle}: бот не работает");
 
         tab.WindowLog.Info("Команда извне: стоп");

@@ -224,7 +224,7 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         DisconnectCommand = new RelayCommand(() => Disconnect(), () => IsConnected);
         ToggleConnectionCommand = new RelayCommand(() => ConnectionExpanded = !ConnectionExpanded);
         StartCommand = new RelayCommand(Start, () => IsConnected && !IsRunning && !IsStopping);
-        StopCommand = new RelayCommand(Stop, () => IsRunning);
+        StopCommand = new RelayCommand(Stop, () => IsRunning || IsReconnecting);
         CancelLaunchCommand = new RelayCommand(CancelLaunch, () => IsLaunching);
         LaunchOwnCommand = new RelayCommand(LaunchOwn, () => CanOpenCharacters && _wanted is not null);
 
@@ -628,6 +628,9 @@ public sealed class CharacterTab : ObservableObject, IDisposable
     // Идёт переподключение: после входа — снова «Старт»
     private Resume? _resume;
 
+    /// <summary>Идёт переподключение: после входа бот продолжит сам, если его не остановить.</summary>
+    internal bool IsReconnecting => _resume is not null;
+
     /// <summary>
     /// Персонаж выпал из игры или у игры кончается память, пока бот работал (после «Стопа» — ничего). Персонаж есть в
     /// «Персонажах» с логином — остановить бота, закрыть клиент, войти заново и снова «Старт». Нет — только остановить:
@@ -667,6 +670,8 @@ public sealed class CharacterTab : ObservableObject, IDisposable
 
         _log.Info($"Переподключаю {account.Nick}");
         BotState = "Переподключение…";
+        // До Launch: не вышло и запустить — LaunchFailed снимет «Переподключение…»
+        _resume = resume;
         Launch(account, profile, resume);
     }
 
@@ -984,8 +989,24 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>Остановить бота: сразу «Останавливаю…», ожидание его хода — в фоне, окно не замирает.</summary>
-    public void Stop() => Stop(null);
+    /// <summary>
+    /// Остановить бота: сразу «Останавливаю…», ожидание его хода — в фоне, окно не замирает. Переподключается — вход отменяется, а
+    /// успеет войти — бот всё равно не продолжит.
+    /// </summary>
+    public void Stop()
+    {
+        if (IsReconnecting && !IsRunning)
+        {
+            _resume = null;
+            _holdStarted = false;
+            BotState = "Ожидание";
+            ReportGroup(started: false);
+            _log.Info("Стоп: переподключение отменено");
+            CancelLaunch();
+            return;
+        }
+        Stop(null);
+    }
 
     // Бот встал сам — причина остаётся в окне до следующего «Старт»
     private void Stop(string? reason)

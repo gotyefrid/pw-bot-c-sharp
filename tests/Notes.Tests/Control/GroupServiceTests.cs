@@ -382,8 +382,13 @@ public class GroupServiceTests
 
     // ── «Старт» и «Стоп» страницы заданий ──
 
-    private JObject Press(string what, string @for, string? who = null)
-        => _service.PageRun(new JObject { ["do"] = what, ["for"] = @for, ["who"] = who });
+    // members — кто был на кнопке; null — страница свежая
+    private JObject Press(string what, string @for, string? who = null, string[]? members = null)
+        => _service.PageRun(new JObject
+        {
+            ["do"] = what, ["for"] = @for, ["who"] = who,
+            ["members"] = new JArray(members ?? _service.PageRunState(@for, who)["members"]!.Select(m => (object)(string)m["nick"]!).ToArray()),
+        });
 
     [Fact]
     public void Page_start_and_stop_of_one_character_touch_only_him()
@@ -391,14 +396,14 @@ public class GroupServiceTests
         var state = _service.PageRunState("nick:Альфа", null);
         Assert.Equal(("Альфа", true, false), ((string?)state["who"], (bool)state["canStart"]!, (bool)state["canStop"]!));
 
-        Assert.Equal("Запущены: Альфа", (string?)Press("start", "nick:Альфа")["done"]);
+        Assert.Equal("Запущен: Альфа", (string?)Press("start", "nick:Альфа")["done"]);
         Assert.Equal(["Альфа"], _host.Started);
         Assert.Empty(_host.Quests);
 
         // Второе нажатие: уже работает — не запускаем ещё раз
         _host.TabList[0] = _host.TabList[0] with { Running = true };
         var again = Press("start", "nick:Альфа");
-        Assert.Equal(("Уже работают: Альфа", false), ((string?)again["done"], (bool)again["bad"]!));
+        Assert.Equal(("Уже работает: Альфа", false), ((string?)again["done"], (bool)again["bad"]!));
         Assert.Equal(["Альфа"], _host.Started);
 
         Press("stop", "nick:Альфа");
@@ -429,7 +434,7 @@ public class GroupServiceTests
         var reply = Press("start", "group:1");
         Assert.Equal(["Бета"], _host.Started);
         Assert.True((bool)reply["bad"]!);
-        Assert.Equal("Запущены: Бета; уже работают: Альфа; не запущены: Гамма (персонаж не в мире), Дельта (клиент не подключён)", (string?)reply["done"]);
+        Assert.Equal("Запущен: Бета; уже работает: Альфа; не запущены: Гамма (персонаж не в мире), Дельта (клиент не подключён)", (string?)reply["done"]);
 
         Press("stop", "group:1");
         Assert.Equal(["Альфа"], _host.Stopped);
@@ -445,8 +450,8 @@ public class GroupServiceTests
         Assert.Equal(["Бета"], _host.Started);
 
         // Чужой участник и персонаж, которого тем временем взяли в группу, — отказ, никого не запускаем
-        Assert.Throws<ControlException>(() => Press("start", "group:1", "Гамма"));
-        Assert.Contains("теперь в группе", Assert.Throws<ControlException>(() => Press("start", "nick:Альфа")).Message);
+        Assert.Throws<ControlException>(() => Press("start", "group:1", "Гамма", ["Гамма"]));
+        Assert.Contains("Состав сменился", Assert.Throws<ControlException>(() => Press("start", "nick:Альфа", members: ["Альфа"])).Message);
         Assert.Throws<ControlException>(() => Press("restart", "group:1"));
         Assert.Equal(["Бета"], _host.Started);
     }
@@ -467,7 +472,53 @@ public class GroupServiceTests
         var reply = Press("start", "group:1");
         Assert.Equal(["Альфа"], _host.Quests);
         Assert.Equal(["Альфа"], _host.Started);
-        Assert.Equal($"Запущены: Альфа; уже работают: Бета (режим «{farm}»)", (string?)reply["done"]);
+        Assert.Equal($"Запущен: Альфа; уже работает: Бета (режим «{farm}»)", (string?)reply["done"]);
+    }
+
+    // Нажатие с отставшей страницы: под тем же номером другая группа, добавили участника, состав не прислан — никого не трогаем
+    [Fact]
+    public void Page_press_for_another_membership_is_refused()
+    {
+        _service.Run(R(GroupDo.Create, nicks: ["Альфа", "Бета"]), "т");
+        _service.Run(R(GroupDo.Disband, 1), "т");
+        _service.Run(R(GroupDo.Create, nicks: ["Гамма", "Дельта"]), "т");
+        _host.TabList[2] = _host.TabList[2] with { Running = true };
+
+        foreach (var members in new string[][] { ["Альфа", "Бета"], ["Гамма"], ["Гамма", "Дельта", "Бета"], [] })
+            foreach (var what in new[] { "start", "stop" })
+                Assert.Contains("Состав сменился", Assert.Throws<ControlException>(() => Press(what, "group:1", members: members)).Message);
+        Assert.Empty(_host.Started);
+        Assert.Empty(_host.Stopped);
+
+        // Сменили только лидера — те же люди
+        Press("start", "group:1", members: ["дельта", "Гамма"]);
+        Assert.Equal(["Дельта"], _host.Started);
+    }
+
+    // Переподключается: бот не работает, но после входа продолжил бы сам — «Стоп» доходит до вкладки и со страницы, и из окна
+    [Fact]
+    public void Stop_reaches_reconnecting_character_from_page_and_window()
+    {
+        _service.Run(R(GroupDo.Create, nicks: ["Альфа", "Бета"]), "т");
+        _host.TabList[1] = _host.TabList[1] with { Connected = false, Reconnecting = true, State = "Переподключение…" };
+
+        Assert.True(_service.CanStop(1));
+        foreach (var who in new[] { null, "Бета" })
+            Assert.Equal((0, true), ((int)_service.PageRunState("group:1", who)["running"]!, (bool)_service.PageRunState("group:1", who)["canStop"]!));
+
+        Assert.Equal("Остановлен: Бета", (string?)Press("stop", "group:1")["done"]);
+        Press("stop", "group:1", "Бета");
+        Assert.Equal("остановлены: Бета", (string?)_service.Run(R(GroupDo.Stop, 1), "Окно")["done"]);
+        Assert.Equal(["Бета", "Бета", "Бета"], _host.Stopped);
+    }
+
+    [Fact]
+    public void Page_start_that_failed_after_mode_switch_says_the_mode_changed()
+    {
+        _host.StartProblem = "нет окна игры";
+        _host.TabList[0] = _host.TabList[0] with { Mode = BotMode.FarmMobs };
+
+        Assert.Equal("Не запущен: Альфа (нет окна игры; режим теперь «Выполнение квестов»)", (string?)Press("start", "nick:Альфа")["done"]);
     }
 
     [Fact]
@@ -478,7 +529,7 @@ public class GroupServiceTests
         var reply = Press("start", "nick:Альфа");
 
         Assert.True((bool)reply["bad"]!);
-        Assert.Equal("Не запущены: Альфа (бот не может управлять этим клиентом)", (string?)reply["done"]);
+        Assert.Equal("Не запущен: Альфа (бот не может управлять этим клиентом)", (string?)reply["done"]);
         Assert.Contains("вкладка закрыта", (string?)Press("start", "nick:Нет такого")["done"]);
     }
 

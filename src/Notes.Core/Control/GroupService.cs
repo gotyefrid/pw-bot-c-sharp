@@ -12,9 +12,13 @@ using Notes.Core.World;
 namespace Notes.Core.Control;
 
 /// <summary>Вкладка окна глазами групп: персонаж (null — ещё не выбран), сервер, подключён ли клиент, работает ли бот, что умеет сервер; прочитан ли
-/// мир, режим и строка состояния бота, как в окне, — для кнопок страницы заданий.</summary>
+/// мир, режим и строка состояния бота, как в окне, — для кнопок страницы заданий; переподключается ли (после входа бот продолжит сам).</summary>
 public sealed record GroupTabInfo(string? Nick, string Server, string ServerName, bool Connected, bool Running, bool Stopping, bool CanParty = true, bool CanLeader = true,
-    bool InWorld = true, BotMode Mode = BotMode.LevelUp, string State = "");
+    bool InWorld = true, BotMode Mode = BotMode.LevelUp, string State = "", bool Reconnecting = false)
+{
+    /// <summary>«Стоп» есть что делать: бот работает или продолжит сам после переподключения.</summary>
+    public bool CanStop => Running || Reconnecting;
+}
 
 /// <summary>Свободный персонаж открытой вкладки (не состоит ни в одной группе).</summary>
 public sealed record FreeCharacter(string Nick, string Server, string ServerName, bool Connected);
@@ -30,6 +34,7 @@ public interface IGroupHost
     /// <summary>Запустить бота на вкладке персонажа; null — запущен, иначе почему нет.</summary>
     string? Start(string nick);
 
+    /// <summary>Остановить бота; переподключается — отменить: после входа сам не продолжит.</summary>
     void Stop(string nick);
 
     /// <summary>Выбрать на вкладке персонажа режим «Выполнение квестов» (бот стоит).</summary>
@@ -135,7 +140,7 @@ public sealed class GroupService(GroupBook book, IGroupHost host, GroupBoard boa
     /// Выполнить запрос группы (в потоке окна): ответ — <c>done</c>, <c>groups</c>, <c>free</c>. Ошибка — <see cref="ControlException"/> с
     /// понятным текстом (ничего не изменилось). <paramref name="pageNick"/> — просит страница заданий этого персонажа: ей можно только
     /// «лидером» и «убрать» в группе своего персонажа и настройки заданий своей группы («Задания группы», «Сбор перед боем», «Ждать
-    /// воскрешения»); старт, стоп, состав и роспуск — только в окне.
+    /// воскрешения»); состав и роспуск — только в окне, старт и стоп у страницы — <see cref="PageRun"/>.
     /// </summary>
     /// <param name="who">Кто просит, для лога: «Окно», «Страница заданий», «Команда извне».</param>
     public JObject Run(GroupRequest r, string who, string? pageNick = null)
@@ -273,7 +278,7 @@ public sealed class GroupService(GroupBook book, IGroupHost host, GroupBoard boa
     public bool CanStart(int id) => TabsOf(id).Any(t => t.Connected && !t.Running && !t.Stopping);
 
     /// <summary>«Стоп группы» есть кого останавливать.</summary>
-    public bool CanStop(int id) => TabsOf(id).Any(t => t.Running);
+    public bool CanStop(int id) => TabsOf(id).Any(t => t.CanStop);
 
     private IEnumerable<GroupTabInfo> TabsOf(int id) => (Book.ById(id)?.Members ?? []).Select(TabOf).OfType<GroupTabInfo>();
 
@@ -303,14 +308,15 @@ public sealed class GroupService(GroupBook book, IGroupHost host, GroupBoard boa
                 skipped.Add($"{nick} (персонаж не в мире)");
             else if (start)
             {
-                if (quests && tab.Mode != BotMode.LevelUp)
+                var switched = quests && tab.Mode != BotMode.LevelUp;
+                if (switched)
                     host.ToQuests(nick);
                 if (host.Start(nick) is { } problem)
-                    skipped.Add($"{nick} ({problem})");
+                    skipped.Add($"{nick} ({problem}{(switched ? $"; режим теперь «{BotModes.Title(BotMode.LevelUp)}»" : "")})");
                 else
                     done.Add(nick);
             }
-            else if (tab.Running)
+            else if (tab.CanStop)
             {
                 host.Stop(nick);
                 done.Add(nick);
@@ -348,7 +354,7 @@ public sealed class GroupService(GroupBook book, IGroupHost host, GroupBoard boa
             ["who"] = one,
             ["running"] = tabs.Count(t => t.Tab?.Running == true),
             ["canStart"] = ready.Count > 0,
-            ["canStop"] = tabs.Any(t => t.Tab?.Running == true),
+            ["canStop"] = tabs.Any(t => t.Tab?.CanStop == true),
             ["hint"] = switched.Count == 0 ? null
                 : $"«Старт» переключит режим на «{BotModes.Title(BotMode.LevelUp)}»: {string.Join(", ", switched)}",
             ["members"] = new JArray(tabs.Select(t => new JObject { ["nick"] = t.Nick, ["text"] = RunText(t.Tab), ["plain"] = RunText(t.Tab) is "работает" or "остановлен" })),
@@ -369,35 +375,39 @@ public sealed class GroupService(GroupBook book, IGroupHost host, GroupBoard boa
     }
 
     /// <summary>
-    /// «Старт» и «Стоп» страницы заданий (<c>do</c>: start | stop; <c>for</c>, <c>who</c> — кого, как в <see cref="PageRunState"/>): те же, что
-    /// у группы в окне, но «Старт» — всегда «Выполнение квестов». Работающих не трогает. Ответ: <c>done</c>, <c>bad</c> — кто-то не запустился.
+    /// «Старт» и «Стоп» страницы заданий (<c>do</c>: start | stop; <c>for</c>, <c>who</c> — кого, как в <see cref="PageRunState"/>,
+    /// <c>members</c> — ники, что были на кнопке): те же, что у группы в окне, но «Старт» — всегда «Выполнение квестов». Работающих не трогает.
+    /// Ответ: <c>done</c>, <c>bad</c> — кто-то не запустился, <c>run</c> — кнопки после команды.
     /// </summary>
     public JObject PageRun(JObject request)
     {
         string? Text(string name) => request[name]?.Type == JTokenType.String ? ((string?)request[name])?.Trim() : null;
         var start = Text("do") switch { "start" => true, "stop" => false, _ => throw new ControlException("Не понял команду: do — start или stop") };
-        var (chosen, _, members) = PageTargets(Text("for"), Text("who"));
-        // Кнопка была про одного персонажа, а он уже в группе: всю группу за него не запускаем
-        if (chosen != Text("for"))
-            throw new ControlException("Персонаж теперь в группе — посмотрите, кого касаются кнопки, и нажмите ещё раз");
+        var (_, _, members) = PageTargets(Text("for"), Text("who"));
+        // Страница могла отстать: состав группы сменился, под её номером собрали другую, персонажа взяли в группу — чужих не трогаем
+        var shown = (request["members"] as JArray ?? []).Select(n => n.Type == JTokenType.String ? (string)n! : "");
+        if (!new HashSet<string>(members, StringComparer.OrdinalIgnoreCase).SetEquals(shown))
+            throw new ControlException("Состав сменился — посмотрите, кого касаются кнопки, и нажмите ещё раз");
 
         var before = members.Select(n => (Nick: n, Tab: TabOf(n))).ToList();
         var (done, skipped) = StartStop(members, start, quests: true);
         var parts = new List<string>();
         if (done.Count > 0)
-            parts.Add($"{(start ? "запущены" : "остановлены")}: {string.Join(", ", done)}");
+            parts.Add(Say(start ? "запущен" : "остановлен", done));
         if (start)
         {
             skipped.AddRange(before.Where(t => t.Tab?.Stopping == true).Select(t => $"{t.Nick} (ещё останавливается — нажмите через пару секунд)"));
             var already = before.Where(t => t.Tab?.Running == true)
                 .Select(t => t.Tab!.Mode == BotMode.LevelUp ? t.Nick : $"{t.Nick} (режим «{BotModes.Title(t.Tab.Mode)}»)").ToList();
             if (already.Count > 0)
-                parts.Add($"уже работают: {string.Join(", ", already)}");
+                parts.Add($"уже {(already.Count == 1 ? "работает" : "работают")}: {string.Join(", ", already)}");
             if (skipped.Count > 0)
-                parts.Add($"не запущены: {string.Join(", ", skipped)}");
+                parts.Add(Say("не запущен", skipped));
         }
         var text = parts.Count > 0 ? string.Join("; ", parts) : "никто не работает";
         host.Log(members[0], $"Страница заданий: {(start ? "старт" : "стоп")} — {text}");
-        return new JObject { ["done"] = char.ToUpper(text[0]) + text.Substring(1), ["bad"] = start && skipped.Count > 0 };
+        return new JObject { ["done"] = char.ToUpper(text[0]) + text.Substring(1), ["bad"] = start && skipped.Count > 0, ["run"] = PageRunState(Text("for"), Text("who")) };
     }
+
+    private static string Say(string what, List<string> nicks) => $"{what}{(nicks.Count == 1 ? "" : "ы")}: {string.Join(", ", nicks)}";
 }
