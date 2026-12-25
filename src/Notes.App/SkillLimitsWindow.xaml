@@ -29,26 +29,22 @@
       <TextBlock TextWrapping="Wrap" Style="{StaticResource Muted}" Margin="0,0,0,8"
                  Text="Бот учит все скиллы класса, которые можно выучить сейчас (уровень, дух, деньги, книга). Здесь — исключения: «0» — не учить вовсе, число — не учить выше этого уровня. Действует и в режиме «Следовать», и на скиллы после заданий. Строки — у этого персонажа." />
 
-      <DockPanel Grid.Row="1" Margin="0,0,0,8">
-        <Button DockPanel.Dock="Right" Style="{StaticResource ButtonBase}" Content="Добавить все" Margin="6,0,0,0"
-                Command="{Binding AddAll}" ToolTip="{Binding AddAllHint}" ToolTipService.ShowOnDisabled="True" />
-        <Grid>
-          <TextBox x:Name="Search" Text="{Binding Filter, UpdateSourceTrigger=PropertyChanged}"
-                   ToolTip="Показать только скиллы, в названии которых есть этот текст" />
-          <TextBlock Text="Найти по названию…" Margin="9,0" VerticalAlignment="Center" IsHitTestVisible="False">
-            <TextBlock.Style>
-              <Style TargetType="TextBlock" BasedOn="{StaticResource Muted}">
-                <Setter Property="Visibility" Value="Collapsed" />
-                <Style.Triggers>
-                  <DataTrigger Binding="{Binding Text, ElementName=Search}" Value="">
-                    <Setter Property="Visibility" Value="Visible" />
-                  </DataTrigger>
-                </Style.Triggers>
-              </Style>
-            </TextBlock.Style>
-          </TextBlock>
-        </Grid>
-      </DockPanel>
+      <Grid Grid.Row="1" Margin="0,0,0,8">
+        <TextBox x:Name="Search" Text="{Binding Filter, UpdateSourceTrigger=PropertyChanged}"
+                 ToolTip="Показать только скиллы, в названии которых есть этот текст" />
+        <TextBlock Text="Найти по названию…" Margin="9,0" VerticalAlignment="Center" IsHitTestVisible="False">
+          <TextBlock.Style>
+            <Style TargetType="TextBlock" BasedOn="{StaticResource Muted}">
+              <Setter Property="Visibility" Value="Collapsed" />
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding Text, ElementName=Search}" Value="">
+                  <Setter Property="Visibility" Value="Visible" />
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </TextBlock.Style>
+        </TextBlock>
+      </Grid>
 
       <Grid Grid.Row="2">
         <ListView ItemsSource="{Binding Rows}" BorderThickness="0" Background="Transparent"
@@ -112,16 +108,28 @@
                    Visibility="{Binding NothingFound, Converter={StaticResource Visible}}" />
       </Grid>
 
-      <DockPanel Grid.Row="3" Margin="0,8,0,0">
-        <Button DockPanel.Dock="Right" Style="{StaticResource ButtonBase}" Content="Добавить" Margin="6,0,0,0"
+      <Grid Grid.Row="3" Margin="0,8,0,0">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <DockPanel>
+          <TextBox DockPanel.Dock="Right" Style="{StaticResource Number}" Width="50" Margin="6,0,0,0"
+                   Text="{Binding NewMax, UpdateSourceTrigger=PropertyChanged}"
+                   ToolTip="Наибольший уровень: 0 — не учить вовсе" />
+          <TextBlock DockPanel.Dock="Right" Text="макс. уровень" VerticalAlignment="Center" Margin="10,0,0,0" />
+          <app:ChoicePicker Options="{Binding Choices}" Value="{Binding Picked}" ValueText="{Binding PickedText}" Placeholder="Выберите скилл"
+                            ToolTip="Скиллы класса персонажа — из игры, ищутся по названию; кто уже в таблице, здесь нет" />
+        </DockPanel>
+        <Button Grid.Column="1" Style="{StaticResource ButtonBase}" Content="Добавить" Margin="6,0,0,0"
                 Command="{Binding Add}" ToolTip="Добавить выбранный скилл с этим наибольшим уровнем" />
-        <TextBox DockPanel.Dock="Right" Style="{StaticResource Number}" Width="50" Margin="6,0,0,0"
-                 Text="{Binding NewMax, UpdateSourceTrigger=PropertyChanged}"
-                 ToolTip="Наибольший уровень: 0 — не учить вовсе" />
-        <TextBlock DockPanel.Dock="Right" Text="макс. уровень" VerticalAlignment="Center" Margin="10,0,0,0" />
-        <app:ChoicePicker Options="{Binding Choices}" Value="{Binding Picked}" ValueText="{Binding PickedText}" Placeholder="Выберите скилл"
-                          ToolTip="Скиллы класса персонажа — из игры, ищутся по названию; кто уже в таблице, здесь нет" />
-      </DockPanel>
+        <Button Grid.Row="1" Grid.Column="1" Style="{StaticResource ButtonBase}" Content="Добавить все" Margin="6,6,0,0"
+                Command="{Binding AddAll}" ToolTip="{Binding AddAllHint}" ToolTipService.ShowOnDisabled="True" />
+      </Grid>
 
       <TextBlock Grid.Row="4" Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,6,0,0" Text="{Binding Missing}"
                  Visibility="{Binding HasMissing, Converter={StaticResource Visible}}" />
