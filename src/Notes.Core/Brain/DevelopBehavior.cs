@@ -163,7 +163,7 @@ public sealed class DevelopBehavior(Func<BrainContext, Spot?>? home = null, Func
                   + $" не сходятся с уровнем {w.Host.Level} (должно быть {StatBuild.Total(w.Host.Level)})");
         }
         if (ownPlan)
-            return Planned(c, new StatNow(w.Host.Level, own, free));
+            return Planned(c, new StatNow(w.Host.Level, own, free, w.Host.Name));
         var floor = StatFloor.For(c.Catalog?.Invoke()?.All?.Invoke(), w.Host.Class!.Value, c.RewardGear);
         if (floor.Stats(w.Host.Level) is not { } need)
             return Refuse(c, "develop-gear", StatSheet.GearUnknown);
@@ -175,7 +175,7 @@ public sealed class DevelopBehavior(Func<BrainContext, Spot?>? home = null, Func
     private bool Planned(BrainContext c, StatNow now)
     {
         var develop = c.Settings.Develop;
-        var start = StatPlan.StartOf(develop, develop.StatGoals, now.Level);
+        var start = StatPlan.StartOf(develop, develop.StatGoals, now);
         var plan = new StatPlan(develop.StatGoals, start, now);
         if (plan.Problem is { } problem)
             return Refuse(c, "develop-plan", problem);

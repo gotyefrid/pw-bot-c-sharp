@@ -55,14 +55,15 @@ public sealed class StatPlanPanel : ObservableObject
     }
 
     private readonly DevelopSettings _settings;
+    private readonly string _server;
     private readonly Func<bool> _sameCharacter;
     private readonly Func<StatNow?> _now;
     private readonly Action<List<StatGoal>> _apply;
     private string? _shown;
 
-    public StatPlanPanel(DevelopSettings settings, Func<bool> sameCharacter, Func<StatNow?> now, Action<List<StatGoal>> apply)
+    public StatPlanPanel(DevelopSettings settings, string server, Func<bool> sameCharacter, Func<StatNow?> now, Action<List<StatGoal>> apply)
     {
-        (_settings, _sameCharacter, _now, _apply) = (settings, sameCharacter, now, apply);
+        (_settings, _server, _sameCharacter, _now, _apply) = (settings, server, sameCharacter, now, apply);
         Add = new RelayCommand(AddRow);
         Remove = new RelayCommand<GoalRow>(row =>
         {
@@ -145,7 +146,7 @@ public sealed class StatPlanPanel : ObservableObject
         NowText = now is null ? "Свои характеристики пока не посчитать: персонаж не подключён, вещи ещё не прочитаны или числа не сходятся с уровнем"
             : $"Сейчас {now.Level} уровень: сила {now.Own.Strength}, ловкость {now.Own.Agility}, выносливость {now.Own.Vitality}, "
               + $"интеллект {now.Own.Energy}, свободно {now.Free}.";
-        var plan = now is null ? null : new StatPlan(full, StatPlan.StartOf(_settings, full, now.Level), now);
+        var plan = now is null ? null : new StatPlan(full, StatPlan.StartOf(_settings, full, now, _server), now);
         foreach (var row in Rows.Zip(goals, (r, g) => (Row: r, Goal: g)))
         {
             if (row.Goal is null)

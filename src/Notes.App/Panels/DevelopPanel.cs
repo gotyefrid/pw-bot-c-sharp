@@ -30,6 +30,8 @@ public sealed class DevelopPanel : ObservableObject
     private readonly Func<DevelopNote?> _skillNote;
     private readonly Func<(IReadOnlyList<GearInfo> All, Core.Profiles.RewardGearData Classes)?> _gear;
     private readonly Func<string, bool> _owns;
+    private readonly Func<string> _server;
+    private readonly Func<string, bool> _confirm;
     private string? _shown;
     // Окно «Своя раскачка» открыто
     private StatPlanPanel? _editing;
@@ -37,7 +39,7 @@ public sealed class DevelopPanel : ObservableObject
     public DevelopPanel(Func<BotSettings> settings, Action edited, Func<WorldState?>? world = null,
         Func<Func<InventoryItem, IEnumerable<string>>?>? addons = null, Func<bool>? running = null, Func<DevelopNote?>? note = null,
         Func<DevelopNote?>? skillNote = null, Func<(IReadOnlyList<GearInfo> All, Core.Profiles.RewardGearData Classes)?>? gear = null,
-        Func<string, bool>? owns = null)
+        Func<string, bool>? owns = null, Func<string>? server = null, Func<string, bool>? confirm = null)
     {
         _settings = settings;
         _edited = edited;
@@ -48,6 +50,8 @@ public sealed class DevelopPanel : ObservableObject
         _skillNote = skillNote ?? (() => null);
         _gear = gear ?? (() => null);
         _owns = owns ?? (_ => true);
+        _server = server ?? (() => "");
+        _confirm = confirm ?? (_ => true);
         Refresh();
     }
 
@@ -67,7 +71,7 @@ public sealed class DevelopPanel : ObservableObject
         get => _settings().Develop.AutoStats;
         set
         {
-            if (value == _settings().Develop.AutoStats)
+            if (value == _settings().Develop.AutoStats || value && _world() is not null && !Agreed(OwnPlan))
                 return;
             _settings().Develop.AutoStats = value;
             _edited();
@@ -83,11 +87,28 @@ public sealed class DevelopPanel : ObservableObject
 
     private void Choose(bool on, bool own)
     {
-        if (!on || own == OwnPlan)
+        if (!on || own == OwnPlan || !own && AutoStats && !Agreed(own: false))
             return;
         _settings().Develop.OwnPlan = own;
         _edited();
         Refresh();
+    }
+
+    // Накопленное уйдёт сразу и безвозвратно — спросить. Отказ — вернуть переключатели, когда WPF закончит со щелчком
+    private bool Agreed(bool own)
+    {
+        var settings = _settings();
+        var question = StatQuestions.Spend(settings.Develop, own, _world(), Character(), Sheet(), _server(), _running());
+        if (question is null || _confirm(question) && ReferenceEquals(settings, _settings()))
+            return true;
+        System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(new Action(Rebind));
+        return false;
+    }
+
+    private StatSheet Sheet()
+    {
+        var gear = _gear();
+        return StatSheet.Make(_settings().Develop, _world(), _addons(), _running(), _note(), gear?.All, gear?.Classes);
     }
 
     /// <summary>Подключён персонаж, чьи это настройки: раскачка — у каждого своя, общие настройки достались бы новым персонажам.</summary>
@@ -103,7 +124,7 @@ public sealed class DevelopPanel : ObservableObject
     public StatPlanPanel EditPlan()
     {
         var edited = _settings();
-        return _editing = new StatPlanPanel(edited.Develop, () => ReferenceEquals(edited, _settings()), Character, goals =>
+        return _editing = new StatPlanPanel(edited.Develop, _server(), () => ReferenceEquals(edited, _settings()), Character, goals =>
         {
             edited.Develop.StatGoals = goals;
             _edited();
@@ -230,15 +251,14 @@ public sealed class DevelopPanel : ObservableObject
         CanPlan = _world() is { } world && _owns(world.Host.Name);
         var now = develop.OwnPlan ? Character() : null;
         if (CanPlan)
-            StatPlan.KeepStart(develop, now);
+            StatPlan.KeepStart(develop, now, _server());
         PlanLines = !develop.OwnPlan ? []
             : now is null ? develop.StatGoals.Select(g => new PlanLine(PlanText(g), "", DevelopNoteKind.Idle)).ToList()
-            : new StatPlan(develop.StatGoals, StatPlan.StartOf(develop, develop.StatGoals, now.Level), now).Goals
+            : new StatPlan(develop.StatGoals, StatPlan.StartOf(develop, develop.StatGoals, now, _server()), now).Goals
                 .Select(l => new PlanLine(PlanText(l.Goal), $"({l.Text})", l.Kind)).ToList();
         _editing?.Refresh();
 
-        var gear = _gear();
-        var sheet = StatSheet.Make(_settings().Develop, _world(), _addons(), _running(), _note(), gear?.All, gear?.Classes);
+        var sheet = Sheet();
         var skill = !_settings().Develop.AutoSkills ? new DevelopNote("Выключено — скиллы учите сами", DevelopNoteKind.Idle)
             : !_running() ? new DevelopNote("Бот стоит — скиллы учу только в работе", DevelopNoteKind.Idle)
             : _skillNote() ?? new DevelopNote("Скиллы: жду своей очереди (вне боя и разговора с NPC)", DevelopNoteKind.Waiting);

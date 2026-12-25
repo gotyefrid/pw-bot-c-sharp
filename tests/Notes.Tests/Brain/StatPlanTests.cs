@@ -178,20 +178,20 @@ public sealed class StatPlanTests
         var settings = new BotSettings();
         settings.Develop.OwnPlan = true;
         settings.Develop.StatGoals = [Goal(70, 39, 5, 5, 210)];
-        StatPlan.KeepStart(settings.Develop, null);
+        StatPlan.KeepStart(settings.Develop, null, "сервер");
         Assert.Null(settings.Develop.StatStart);
-        StatPlan.KeepStart(settings.Develop, Now(20, Own20));
+        StatPlan.KeepStart(settings.Develop, Now(20, Own20), "сервер");
 
         var again = SettingsJson.Parse(SettingsJson.Serialize(settings)).Develop;
-        StatPlan.KeepStart(again, Now(25, 16, 5, 5, 84));
+        StatPlan.KeepStart(again, Now(25, 16, 5, 5, 84), "сервер");
         Assert.Equal((20, 14, 71), (again.StatStart!.Level, again.StatStart.Strength, again.StatStart.Energy));
 
         again.StatGoals = [Goal(70, 40, 5, 5, 210)];
-        StatPlan.KeepStart(again, Now(25, 16, 5, 5, 84));
+        StatPlan.KeepStart(again, Now(25, 16, 5, 5, 84), "сервер");
         Assert.Equal((25, 16, 84), (again.StatStart!.Level, again.StatStart.Strength, again.StatStart.Energy));
 
         again.OwnPlan = false;
-        StatPlan.KeepStart(again, Now(25, 16, 5, 5, 84));
+        StatPlan.KeepStart(again, Now(25, 16, 5, 5, 84), "сервер");
         Assert.Null(again.StatStart);
     }
 
@@ -204,5 +204,113 @@ public sealed class StatPlanTests
         Assert.False(develop.OwnPlan);
         Assert.Empty(develop.StatGoals);
         Assert.Empty(SettingsJson.Parse("""{ "develop": { "statGoals": null } }""").Develop.StatGoals);
+    }
+
+    // Цель ниже уже вложенного: сила стоит, пока прямая через числа целей (20 → 90) до неё не дойдёт; график — так же
+    [Fact]
+    public void GoalBelowInvested_WaitsForLine()
+    {
+        StatGoal[] goals = [Goal(30, 20, 5, 5, 5), Goal(60, 90, 5, 5, 5)];
+        int[] own = [60, 5, 5, 5];
+
+        int[] levels = [20, 30, 40, 45, 50, 55, 60], strength = [60, 60, 60, 60, 66, 78, 90];
+        Assert.Equal(strength, levels.Select(to => Walk(goals, own, 20, Enumerable.Range(20, to - 19))[0]));
+        var chart = new StatPlan(goals, null, Now(20, own)).Steps().ToDictionary(s => s.Level, s => s.Stats.Strength);
+        Assert.Equal(strength, levels.Select(l => chart[l]));
+    }
+
+    // Любые цели, и ниже прежних, и вложенное руками: идём ровно так, как показывал график
+    [Fact]
+    public void RandomGoals_WalkIsWhatChartShows()
+    {
+        var random = new Random(11);
+        var (plans, byHand) = (0, 0);
+        for (var n = 0; n < 400; n++)
+        {
+            var settings = new DevelopSettings { OwnPlan = true };
+            var level = 20;
+            for (var i = random.Next(1, 5); i > 0; i--)
+            {
+                level += random.Next(1, 25);
+                var share = StatBuild.Total(Math.Min(level, 105)) / 4;
+                settings.StatGoals.Add(Goal(Math.Min(level, 105), random.Next(5, share), random.Next(5, share), random.Next(5, share), random.Next(5, share)));
+            }
+            var own = Own20;
+            StatPlan Plan(int at)
+            {
+                StatPlan.KeepStart(settings, Now(at, own), "сервер");
+                return new StatPlan(settings.StatGoals, StatPlan.StartOf(settings, settings.StatGoals, Now(at, own), "сервер"), Now(at, own));
+            }
+            if (Plan(20).Problem is not null)
+                continue;
+            plans++;
+            var hand = random.Next(2) == 0 ? random.Next(21, level + 1) : 0;
+            var chart = Plan(20).Steps().ToDictionary(s => s.Level, s => Values(s.Stats));
+            for (var at = 20; at <= chart.Keys.Max(); at++)
+            {
+                // «На N-м вложу» — ровно то, что вложит
+                var next = Plan(at).Next;
+                var before = own;
+                own = After(own, Plan(at));
+                Assert.Equal(chart[at], own);
+                Assert.True(own.Sum() <= StatBuild.Total(at));
+                if (own.SequenceEqual(before) && at < chart.Keys.Max())
+                {
+                    var add = StatBuild.Text(new StatPlan(settings.StatGoals, settings.StatStart, Now(at + 1, own)).Add);
+                    Assert.Equal($"На {at + 1}-м вложу: {(add.Length > 0 ? add : "ничего")}", next);
+                }
+                // Нечем догнать прямую — только если вкладывали руками
+                if (hand == 0 || at < hand)
+                    Assert.Equal([0, 0, 0, 0], Values(new StatPlan(settings.StatGoals, settings.StatStart, Now(at, own) with { Free = 9999 }).Add));
+                // На цели — ровно она или то, что уже было выше
+                if (settings.StatGoals.FirstOrDefault(g => g.Level == at) is { } goal)
+                    Assert.Equal(Values(goal.Stats).Zip(before, Math.Max), own);
+                if (at != hand || Now(at, own).Free == 0)
+                    continue;
+                own = own.ToArray();
+                own[random.Next(4)] += random.Next(1, Now(at, own).Free + 1);
+                if (Plan(at) is not { Problem: null } changed)
+                    break;
+                byHand++;
+                chart = changed.Steps().ToDictionary(s => s.Level, s => Values(s.Stats));
+                own = After(own, changed);
+            }
+        }
+        Assert.True(plans > 100 && byHand > 20, $"{plans} планов, {byHand} с вложенным руками");
+    }
+
+    // Уровень цели перескочили: пишем, что добираем; из-за вложенного руками не хватило — сколько не добрано
+    [Fact]
+    public void PassedGoal_SaysWhatIsLeft()
+    {
+        StatGoal[] goals = [Goal(70, 39, 5, 5, 210)];
+        string Text(int level, params int[] own) => new StatPlan(goals, Start(20, Own20), Now(level, own)).Goals.Single().Text;
+
+        Assert.Equal("уровень пройден, добираю: сила +25, интеллект +139", Text(71, Own20));
+        Assert.Equal("уровень пройден, не добрано: интеллект +10", Text(71, 39, 116, 5, 200));
+        Assert.Equal("уже пройден", Text(71, 39, 5, 5, 210));
+    }
+
+    [Fact]
+    public void GoalAtCurrentLevel_SaysMustBeAbove()
+    {
+        var plan = new StatPlan([Goal(20, 20, 5, 5, 71)], null, Now(20, Own20));
+
+        Assert.Equal(new StatGoalLine(plan.Goals[0].Goal, "цель должна быть выше нынешнего уровня", DevelopNoteKind.Waiting), plan.Goals[0]);
+        Assert.Equal([0, 0, 0, 0], Values(plan.Add));
+    }
+
+    // Начало — для этого персонажа на этом сервере
+    [Fact]
+    public void Start_OfOtherCharacter_SetAgain()
+    {
+        var settings = new DevelopSettings { OwnPlan = true, StatGoals = [Goal(70, 39, 5, 5, 210)] };
+        StatPlan.KeepStart(settings, Now(20, Own20) with { Nick = "Главный" }, "один");
+        StatPlan.KeepStart(settings, Now(40, Own20) with { Nick = "Главный" }, "один");
+        Assert.Equal(20, settings.StatStart!.Level);
+        StatPlan.KeepStart(settings, Now(41, Own20) with { Nick = "Помощник" }, "один");
+        Assert.Equal((41, "Помощник"), (settings.StatStart.Level, settings.StatStart.Nick));
+        StatPlan.KeepStart(settings, Now(42, Own20) with { Nick = "Помощник" }, "другой");
+        Assert.Equal((42, "другой"), (settings.StatStart.Level, settings.StatStart.Server));
     }
 }

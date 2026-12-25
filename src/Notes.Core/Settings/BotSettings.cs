@@ -1042,6 +1042,9 @@ public class StatGoal
 public sealed class StatStart : StatGoal
 {
     public string Goals { get; set; } = "";
+    /// <summary>Чьё начало: файл настроек могли скопировать другому персонажу.</summary>
+    public string Nick { get; set; } = "";
+    public string Server { get; set; } = "";
 }
 
 /// <summary>Ограничение скилла <see cref="Skill"/>: учить не выше <see cref="MaxLevel"/> (0 — не учить вовсе).</summary>

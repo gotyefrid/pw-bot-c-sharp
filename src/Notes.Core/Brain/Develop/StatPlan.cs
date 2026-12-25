@@ -10,13 +10,13 @@ namespace Notes.Core.Brain.Develop;
 public sealed record StatGoalLine(StatGoal Goal, string Text, DevelopNoteKind Kind);
 
 /// <summary>Свои характеристики (без вещей) и свободные очки на уровне; в сумме — ровно <see cref="StatBuild.Total"/>.</summary>
-public sealed record StatNow(int Level, HostStats Own, int Free);
+public sealed record StatNow(int Level, HostStats Own, int Free, string Nick = "");
 
 /// <summary>
 /// «Своя раскачка»: к каждому уровню-цели — столько, сколько задал игрок, требования вещей не в счёт. Каждая характеристика идёт по прямой
 /// от начала (<see cref="StatStart"/>: уровень и свои характеристики, когда цели задали) к ближайшей цели, от неё — к следующей; вниз
 /// округляем, поэтому лишнего не тратим и назад не ходим, а на уровне цели сходится точно. Отстал от прямой (пропустил уровни, бот стоял) —
-/// догоняет; вложенное руками сверх прямой ждёт, пока прямая дойдёт. Тем же расчётом окно рисует график и таблицу.
+/// догоняет; характеристика выше прямой (вложено раньше или руками) стоит, пока прямая до неё не дойдёт. Тем же расчётом окно рисует график и таблицу.
 /// </summary>
 public sealed class StatPlan
 {
@@ -61,7 +61,18 @@ public sealed class StatPlan
                 : left < 0 ? new(g, $"не хватает очков: {-left}", DevelopNoteKind.Problem)
                 : above.Count > 0 ? new(g, string.Join(", ", above), DevelopNoteKind.Waiting)
                 : new(g, left > 0 ? $"хватает, свободными останутся {left}" : "очков ровно хватает", DevelopNoteKind.Doing);
-            _points.Add((g.Level, reached));
+            _points.Add((g.Level, want));
+        }
+        // Впереди ничего: про последнюю пройденную — добираем её или уже нет
+        if (goals.Count > 0 && goals.All(Passed) && goals.OrderBy(g => g.Level).Last() is var final
+            && StatBuild.Text(Stats(Gap(Values(final.Stats), own))) is { Length: > 0 } missing)
+        {
+            lines[final] = lines[final] with
+            {
+                Text = final.Level == now.Level ? "цель должна быть выше нынешнего уровня"
+                    : final.Level > from && Max(Values(final.Stats), own).Sum() <= StatBuild.Total(final.Level) ? $"уровень пройден, добираю: {missing}"
+                    : $"уровень пройден, не добрано: {missing}",
+            };
         }
         Goals = goals.Select(g => lines[g]).ToList();
         Problem = goals.Count == 0 ? "в своей раскачке нет ни одной цели"
@@ -102,7 +113,7 @@ public sealed class StatPlan
     // До прямой, по очку туда, где отстали сильнее: на всё может не хватить, если вкладывали руками
     private HostStats Give(HostStats own, int free, int level)
     {
-        var gap = Line(level).Zip(Values(own), (to, now) => Math.Max(0, to - now)).ToArray();
+        var gap = Gap(Line(level), Values(own));
         var add = new int[gap.Length];
         for (; free > 0 && gap.Max() > 0; free--)
         {
@@ -137,25 +148,30 @@ public sealed class StatPlan
     public static StatNow? Now(WorldState? world, Func<InventoryItem, IEnumerable<string>>? addons)
         => world?.Host is { Stats: { } stats, StatPoints: { } free, Level: > 0 and var level }
             && StatBuild.Own(stats, world.Equipment, addons) is { } own && Values(own).Sum() + free == StatBuild.Total(level)
-            ? new StatNow(level, own, free) : null;
+            ? new StatNow(level, own, free, world.Host.Name) : null;
 
-    /// <summary>Запомненное начало прямой — для этих целей и этого персонажа; null — цели сменились, начинать заново.</summary>
-    public static StatStart? StartOf(DevelopSettings settings, IReadOnlyList<StatGoal> goals, int level)
-        => settings.StatStart is { } start && start.Goals == Key(goals) && start.Level <= level ? start : null;
+    /// <summary>
+    /// Запомненное начало прямой — для этих целей и этого персонажа; null — цели или персонаж сменились, начинать заново.
+    /// <paramref name="server"/> null — не сверяем: бот своего сервера не знает, за ним следит окно.
+    /// </summary>
+    public static StatStart? StartOf(DevelopSettings settings, IReadOnlyList<StatGoal> goals, StatNow now, string? server = null)
+        => settings.StatStart is { } start && start.Goals == Key(goals) && start.Level <= now.Level && start.Nick == now.Nick
+            && (server is null || start.Server == server) ? start : null;
 
     /// <summary>
     /// Начало прямой в настройках: цели новые — запомнить нынешнее, раскачка не своя — забыть. Живёт в файле персонажа: перезапуск прямую
     /// не меняет.
     /// </summary>
-    public static void KeepStart(DevelopSettings settings, StatNow? now)
+    public static void KeepStart(DevelopSettings settings, StatNow? now, string server)
     {
         if (!settings.OwnPlan)
             settings.StatStart = null;
-        else if (now is not null && settings.StatGoals.Count > 0 && StartOf(settings, settings.StatGoals, now.Level) is null)
+        else if (now is not null && settings.StatGoals.Count > 0
+            && StartOf(settings, settings.StatGoals, now, server) is null)
         {
             settings.StatStart = new StatStart
             {
-                Goals = Key(settings.StatGoals), Level = now.Level,
+                Goals = Key(settings.StatGoals), Nick = now.Nick, Server = server, Level = now.Level,
                 Strength = now.Own.Strength, Agility = now.Own.Agility, Vitality = now.Own.Vitality, Energy = now.Own.Energy,
             };
         }
@@ -170,6 +186,9 @@ public sealed class StatPlan
     private static int[] Values(HostStats s) => [s.Strength, s.Agility, s.Vitality, s.Energy];
 
     private static HostStats Stats(int[] v) => new(v[2], v[3], v[0], v[1]);
+
+    // Сколько не хватает до to
+    private static int[] Gap(int[] to, int[] own) => to.Zip(own, (t, o) => Math.Max(0, t - o)).ToArray();
 
     private static int[] Max(int[] a, int[] b) => a.Zip(b, Math.Max).ToArray();
 }

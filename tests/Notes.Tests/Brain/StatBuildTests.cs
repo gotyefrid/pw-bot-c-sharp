@@ -299,7 +299,7 @@ public sealed class DevelopBehaviorTests
 
     private void KeepStart()
     {
-        StatPlan.KeepStart(_settings.Develop, StatPlan.Now(_world.Snapshot(), _catalog!.Addons));
+        StatPlan.KeepStart(_settings.Develop, StatPlan.Now(_world.Snapshot(), _catalog!.Addons), "сервер");
         Brain.UpdateSettings(_settings);
     }
 
@@ -389,5 +389,52 @@ public sealed class DevelopBehaviorTests
         Settle();
         Assert.Empty(Stats);
         Assert.Contains("не сходятся с уровнем 14", Note!.Text);
+    }
+
+    // Файл настроек скопировали от другого персонажа: начало чужое — ждём, пока окно поставит своё
+    [Fact]
+    public void OwnPlan_StartOfOtherCharacter_NotUsed()
+    {
+        OwnPlan(Goal(23, 39, 17));
+        _settings.Develop.StatStart!.Nick = "Помощник";
+        Brain.UpdateSettings(_settings);
+        (_world.Level, _world.StatPoints) = (18, 30);
+        Settle();
+        Assert.Empty(Stats);
+        KeepStart();
+        Settle();
+        Assert.Empty(Stats);
+        Assert.Equal(18, _settings.Develop.StatStart!.Level);
+    }
+
+    // Переключили на «Фулл-кон» или включили галочку: накопленное уйдёт сразу — вопрос с числом и куда
+    [Fact]
+    public void SpendQuestion()
+    {
+        string? Ask(bool own, bool connected = true, bool running = true)
+        {
+            var world = connected ? _world.Snapshot() : null;
+            var now = StatPlan.Now(world, _catalog!.Addons);
+            var sheet = StatSheet.Make(_settings.Develop, world, _catalog.Addons, running, null, _gear, ClassGear);
+            return StatQuestions.Spend(_settings.Develop, own, world, now, sheet, "сервер", running);
+        }
+
+        OwnPlan(Goal(23, 39, 17));
+        (_world.Level, _world.StatPoints) = (14, 10);
+        var gear = Ask(own: false);
+        Assert.StartsWith("Бот сразу вложит все свободные очки: 10.", gear);
+        Assert.Contains("Куда: " + StatSheet.Make(_settings.Develop, _world.Snapshot(), _catalog!.Addons, true, null, _gear, ClassGear).Next, gear);
+        Assert.Contains("Вернуть их будет нельзя", gear);
+        Assert.StartsWith("После «Старт»", Ask(own: false, running: false));
+        Assert.StartsWith("Бот сразу вложит все свободные очки.", Ask(own: false, connected: false));
+
+        // Своя: отстал от прямой — уйдёт отставание; цели новые — сразу ничего
+        Assert.Contains("вложит очки по своей раскачке: 3.\n\nКуда: сила +2, ловкость +1.", Ask(own: true));
+        _settings.Develop.StatGoals = [Goal(24, 39, 17)];
+        Assert.Null(Ask(own: true));
+
+        (_world.StatPoints, _world.Stats) = (0, new HostStats(44, 5, 29, 7));
+        Assert.Null(Ask(own: false));
+        Assert.Null(Ask(own: true));
     }
 }
