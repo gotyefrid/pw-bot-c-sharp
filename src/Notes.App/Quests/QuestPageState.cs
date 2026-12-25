@@ -648,6 +648,7 @@ internal static class QuestPageState
                     QuestPlaceKind.Monster => "моб",
                     QuestPlaceKind.Resource => "ресурс",
                     QuestPlaceKind.Delivery => "выдача",
+                    QuestPlaceKind.Vendor => "продаёт",
                     _ => "место",
                 },
                 ["name"] = p.Tid == 0 ? null : lookup.Name(p.Tid),

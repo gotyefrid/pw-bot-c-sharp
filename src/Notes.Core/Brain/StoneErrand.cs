@@ -26,6 +26,8 @@ namespace Notes.Core.Brain;
 /// первый через 0,3 с, следующие через 65 мс) и обрывает серию, если за это время придёт новая команда, ход или удар (следующее
 /// дело в очереди кончает нынешнее без камня). Поэтому, пока камни не в сумке, ход держит разговор
 /// (<see cref="NpcDeal"/>); сделано меньше (сумка полна, кончились материалы) — расчёт от сумки доделает остальное.</para>
+/// <para>Тем же походом — и предмет обычного задания, который продаёт NPC (<see cref="PlanGoods"/>, <see cref="QuestGoods"/>): только
+/// купить. Он бывает дорогим, поэтому деньги ушли, а предмета нет — второй раз не платим, строка застревает.</para>
 /// </summary>
 /// <param name="gaveUp">Не вышло <see cref="Failures"/> раза подряд: что добывали и почему не вышло.</param>
 public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErrand.Job, string> gaveUp)
@@ -45,9 +47,11 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
     /// Что добыть: варианты <paramref name="Ids"/>, которым не хватает камней, из всех <paramref name="Active"/>, которым они сейчас нужны
     /// (взятые — первыми), расчёт и пара NPC.
     /// </summary>
-    public sealed record Job(PreparedQuest Quest, StoneCraft Craft, IReadOnlyList<int> Active, IReadOnlyList<int> Ids, StonePlan Plan)
+    public sealed record Job(PreparedQuest Quest, StoneCraft? Craft, IReadOnlyList<int> Active, IReadOnlyList<int> Ids, StonePlan Plan)
     {
         public int Id => Ids[0];
+        /// <summary>О чём поход — для лога и окна: «камни» или «покупка».</summary>
+        public string Word => Craft is null ? "покупка" : "камни";
         public StoneTrip? Trip { get; init; }
         /// <summary>Где камни будут готовы: у последнего NPC похода.</summary>
         public Position? ReadyAt => Trip?.Maker?.At ?? Trip?.Vendor?.At;
@@ -64,6 +68,8 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
     private DateTime _closeUntil;
     private DateTime _closeAt;
     private Job? _dealJob;
+    // Деньги и предметы до покупки для задания; null — следить не за чем
+    private (int Money, string Bag)? _before;
     // Разговоров без итога подряд — по ключу квеста
     private readonly Dictionary<string, int> _failed = [];
     private readonly HashSet<int> _absent = [];
@@ -85,16 +91,60 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
         {
             if (c.Now - _closeAt >= CloseAgain && c.Send(new NpcDialogCloseAction()) == SubmitStatus.Sent)
                 _closeAt = c.Now;
-            Status = "камни: закрываю окно NPC";
+            Status = $"{_dealJob?.Word}: закрываю окно NPC";
             return true;
         }
         // Разговор без итога: ждём ответ сервера (перемену в сумке), держа ход — иначе задания решат, что делать нечего, и остановят бота
         if (c.Now < _settleUntil && Stones(c.World) == _settleBag)
         {
-            Status = "камни: жду ответа сервера";
+            Status = $"{_dealJob?.Word}: жду ответа сервера";
             return true;
         }
-        return false;
+        // Так и не ответил, а деньги ушли — второй раз не платим
+        var lost = _before is { } was && Stones(c.World) == was.Bag && c.World.Host.Money < was.Money;
+        (_settleUntil, _before) = (default, null);
+        if (!lost)
+            return false;
+        gaveUp(c, _dealJob!, "деньги ушли, а купленного в сумке нет — проверьте в игре; не пришло — нажмите «Повторить» или «Старт»");
+        return true;
+    }
+
+    /// <summary>
+    /// Купить предметы обычного задания <paramref name="id"/> (звено очереди): чего не хватает, у торговца ближе к <paramref name="near"/>;
+    /// начатый поход держит своего. null — сейчас нельзя: почему — в <paramref name="note"/>. «Оставлять денег» не трогаем.
+    /// </summary>
+    public Job? PlanGoods(BrainContext c, QuestGoods goods, int id, string title, IReadOnlyList<(uint Tid, int Need, int Lack)> lacks, Position near,
+        Func<uint, string?>? name, IDictionary<int, string> note)
+    {
+        var w = c.World;
+        var going = _trip is { } known && known.Id == id ? known.Trip.Vendor : null;
+        if (goods.Pick(lacks, near, v => _absent.Contains(v.Tid) || going is not null && !ReferenceEquals(v, going)) is not { } pick)
+        {
+            // Держались торговца, у которого остального нет, — выбрать заново
+            if (going is not null)
+                _trip = null;
+            if (going is not null && goods.Pick(lacks, near, v => _absent.Contains(v.Tid)) is { } other)
+                pick = other;
+            else
+            {
+                note[id] = "торговца с нужным предметом нет на месте или к нему не дойти";
+                return null;
+            }
+        }
+        var what = string.Join(", ", pick.Buy.Select(b => $"{(name?.Invoke(b.Tid) is { Length: > 0 } n ? $"«{n}»" : $"предмет {b.Tid}")}{(b.Count > 1 ? $" ×{b.Count}" : "")}"));
+        var seller = $"{what} (продаёт {pick.Vendor.Name ?? $"NPC {pick.Vendor.Tid}"})";
+        var keep = c.Settings.Develop.KeepMoney ?? DevelopBehavior.AutoKeepMoney(w.Host.Level);
+        // shortcut: размер стопки не читаем — на каждый предмет без начатой стопки одна ячейка; не влезло — сервер откажет
+        var slots = pick.Buy.Count(b => !w.Inventory.Any(i => i.Tid == b.Tid && i.MaxCount - i.Count >= b.Count));
+        if (c.StrangeWindow >= BrainContext.StrangeWindowWait)
+            note[id] = "открыто окно NPC — закройте его в игре";
+        else if ((long)pick.Coins + keep > (w.Host.Money ?? 0))
+            note[id] = $"купить {seller}: нужно {StoneSupply.Coins(pick.Coins)} монет сверх запаса {StoneSupply.Coins(keep)} («Оставлять денег»), есть {StoneSupply.Coins(w.Host.Money ?? 0)}";
+        else if (slots > Free(w))
+            note[id] = $"купить {seller}: нет места в сумке, нужно ячеек: {slots}, свободно: {Free(w)}";
+        else
+            return new Job(new PreparedQuest($"goods{id}", title, []), null, [id], [id], new StonePlan(pick.Buy, [], pick.Coins, slots, [])) { Trip = new StoneTrip(pick.Vendor, null) };
+        return null;
     }
 
     /// <summary>
@@ -117,9 +167,9 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
         {
             var w = c.World;
             var vendors = buy
-                ? (c.Vendors?.Invoke(w) ?? []).Where(v => job.Craft.Shops.Contains(v.Service) && job.Plan.Buy.All(b => v.Goods.Any(g => g.Tid == b.Tid))).ToList()
+                ? (c.Vendors?.Invoke(w) ?? []).Where(v => job.Craft!.Shops.Contains(v.Service) && job.Plan.Buy.All(b => v.Goods.Any(g => g.Tid == b.Tid))).ToList()
                 : [];
-            var makers = make ? guide.Makers?.Invoke(w, job.Craft.MakeService) ?? [] : [];
+            var makers = make ? guide.Makers?.Invoke(w, job.Craft!.MakeService) ?? [] : [];
             picked = StoneRoute.Pick(w.Host.Position, vendors, makers, QuestNpc(job.Id), buy, make, _absent);
             if (picked is null)
             {
@@ -167,13 +217,13 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
         var w = c.World;
         if (c.Aggressor is not null || c.Fight.Busy)
         {
-            Status = "камни: жду, пока закончится бой";
+            Status = $"{job.Word}: жду, пока закончится бой";
             return false;
         }
         // Окно мастера, к которому привёл автопуть, — своё
         if (w.NpcDialogOpen == true && !c.Teleport.Riding(c))
         {
-            Status = "камни: открыто окно NPC, жду, пока его закроют";
+            Status = $"{job.Word}: открыто окно NPC, жду, пока его закроют";
             return false;
         }
         var buy = job.Plan.Buy.Count > 0;
@@ -181,8 +231,8 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
         if (job.Trip != _told)
         {
             _told = job.Trip;
-            c.Log.Info($"Камни для «{job.Quest.Title}»: купить {job.Plan.BuyCount} шт. ({StoneSupply.Coins(job.Plan.Coins)} монет), " +
-                       $"изготовить {job.Plan.Make.Sum(m => m.Count)}; " +
+            c.Log.Info($"{(job.Craft is null ? "Покупка" : "Камни")} для «{job.Quest.Title.Trim('«', '»')}»: купить {job.Plan.BuyCount} шт. ({StoneSupply.Coins(job.Plan.Coins)} монет), " +
+                       (job.Craft is null ? "" : $"изготовить {job.Plan.Make.Sum(m => m.Count)}; ") +
                        string.Join(" → ", new[] { job.Trip!.Vendor?.Name, job.Trip.Maker?.Name }.OfType<string>()));
         }
         var to = job.Trip!;
@@ -193,19 +243,21 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
             c.Teleport.Cancel(c, $"{name} уже рядом", "говорю с ним");
             if (w.NpcDialogOpen == true)
             {
-                Status = "камни: закрывается окно мастера телепортации";
+                Status = $"{job.Word}: закрывается окно мастера телепортации";
                 return true;
             }
             return buy ? StartBuy(c, job, to.Vendor!) : StartMake(c, job, to.Maker!);
         }
-        if (at.HorizontalDistanceTo(w.Host.Position) <= TripTolerance)
+        // Торговцы — основного мира: из подземелья автопуть выведет через дверь
+        var away = w.MapFolder != MapInfo.MainWorld;
+        if (!away && at.HorizontalDistanceTo(w.Host.Position) <= TripTolerance)
         {
-            c.Log.Warning($"Камни: {name} нет на месте — другая пара");
+            c.Log.Warning($"{Capital(job)}: {name} нет на месте — {(job.Craft is null ? "другой торговец" : "другая пара")}");
             (_trip, _) = (null, _absent.Add(tid));
             return true;
         }
-        Status = $"камни: иду к {(buy ? "торговцу" : "алхимику")} {name}";
-        return DriveWalk.To(c, at, new DriveOptions { Tolerance = TripTolerance, What = $"{(buy ? "торговцу" : "алхимику")} {name}" });
+        Status = $"{job.Word}: иду к {(buy ? "торговцу" : "алхимику")} {name}";
+        return DriveWalk.To(c, at, new DriveOptions { Tolerance = TripTolerance, What = $"{(buy ? "торговцу" : "алхимику")} {name}", Map = away ? GameFiles.GameMaps.WorldId : null });
     }
 
     private bool StartBuy(BrainContext c, Job job, Vendor vendor)
@@ -214,8 +266,10 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
         var want = lines.ToDictionary(l => l.Tid, l => Count(c.World, l.Tid) + l.Count);
         var text = $"{job.Plan.BuyCount} шт. ({StoneSupply.Coins(job.Plan.Coins)} монет)";
         _dealJob = job;
-        _deal = new NpcDeal(vendor.Tid, job.Id, $"купить камни у {vendor.Name}", () => new NpcBuyAction(lines, $"камни: {text}"),
-            w => want.All(x => Count(w, x.Key) >= x.Value), $"Купил камни у {vendor.Name}: {text}", "продал камни", tries: 1);
+        _before = job.Craft is null && c.World.Host.Money is { } money ? (money, Stones(c.World)) : null;
+        var goods = job.Craft is null ? "нужное заданию" : "камни";
+        _deal = new NpcDeal(vendor.Tid, job.Id, $"купить {goods} у {vendor.Name}", () => new NpcBuyAction(lines, $"{job.Word}: {text}"),
+            w => want.All(x => Count(w, x.Key) >= x.Value), $"Купил {goods} у {vendor.Name}: {text}", $"продал {goods}", tries: 1);
         return Deal(c);
     }
 
@@ -251,21 +305,22 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
             case DealStep.Done:
                 _failed.Remove(job.Quest.Key);
                 // Итог уже в сумке — дальше сразу
+                _before = null;
                 Finish(c, wait: false);
                 return true;
             case DealStep.Failed:
                 var why = (_deal.Failed ?? "не вышло") + (_unsent is null ? "" : $": {_unsent}");
                 Finish(c, wait: true);
-                c.Log.Warning($"Камни: {why} — пересчитаю по сумке");
+                c.Log.Warning($"{Capital(job)}: {why} — пересчитаю по сумке");
                 var count = _failed[job.Quest.Key] = _failed.TryGetValue(job.Quest.Key, out var known) ? known + 1 : 1;
                 if (count >= Failures)
                 {
                     _failed.Remove(job.Quest.Key);
-                    gaveUp(c, job, $"добыть камни не вышло {Failures} раза подряд ({why}) — нажмите «Повторить» или «Старт»");
+                    gaveUp(c, job, $"{(job.Craft is null ? "купить нужное" : "добыть камни")} не вышло {Failures} раза подряд ({why}) — нажмите «Повторить» или «Старт»");
                 }
                 return true;
             default:
-                Status = $"камни: {_deal.What}";
+                Status = $"{job.Word}: {_deal.What}";
                 return true;
         }
     }
@@ -278,10 +333,12 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
         (_closeAt, _closeUntil) = (c.Now, c.Now + CloseWait);
     }
 
-    // Камни всех цепочек квестов с добычей в сумке — строкой: сменилась — сервер ответил
+    private static string Capital(Job job) => job.Craft is null ? "Покупка" : "Камни";
+
+    // Камни всех цепочек квестов с добычей и то, что покупали, в сумке — строкой: сменилась — сервер ответил
     private string Stones(WorldState w)
     {
-        var tids = guide.Prepared.SelectMany(q => q.Craft?.Chains.SelectMany(ch => ch.Tids) ?? []).ToHashSet();
+        var tids = guide.Prepared.SelectMany(q => q.Craft?.Chains.SelectMany(ch => ch.Tids) ?? []).Concat(_dealJob?.Plan.Buy.Select(b => b.Tid) ?? []).ToHashSet();
         return string.Join(",", w.Inventory.Where(i => tids.Contains(i.Tid)).GroupBy(i => i.Tid).OrderBy(g => g.Key).Select(g => $"{g.Key}:{g.Sum(i => i.Count)}"));
     }
 
@@ -298,7 +355,7 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
     // Напали: разговор бросаем, окно закрываем; продолжим от сумки после боя
     private bool Drop(BrainContext c)
     {
-        c.Log.Info("Напали — добычу камней прерываю");
+        c.Log.Info($"Напали — {(_dealJob is { Craft: null } ? "покупку" : "добычу камней")} прерываю");
         DriveWalk.Forget(c);
         if (c.World.NpcDialogOpen == true)
             c.Send(new NpcDialogCloseAction());
@@ -317,7 +374,7 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
         {
             _absent.Add(trip.Trip.Vendor?.At == drive.Goal ? trip.Trip.Vendor.Tid : trip.Trip.Maker!.Tid);
             _trip = null;
-            c.Log.Warning($"Камни: не дойти до NPC ({outcome.Details}) — другая пара");
+            c.Log.Warning($"Не дойти до NPC за нужным заданию ({outcome.Details}) — ищу другого");
             return true;
         }
         return false;
@@ -329,7 +386,7 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
 
     public void Reset()
     {
-        (_deal, _dealJob, _trip, _unsent, _settleUntil, _closeUntil) = (null, null, null, null, default, default);
+        (_deal, _dealJob, _trip, _unsent, _settleUntil, _closeUntil, _before) = (null, null, null, null, default, default, null);
         _failed.Clear();
         _absent.Clear();
         _told = null;

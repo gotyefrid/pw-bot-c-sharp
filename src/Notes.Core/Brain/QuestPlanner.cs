@@ -163,6 +163,7 @@ public static class QuestPlanner
                     p => p.Kind == QuestPlaceKind.Monster && mobs.Contains(p.Tid)) { After = taken },
                 QuestGoals.Collect => new Node(QuestStepKind.Do, q, c, $"{Title(q)}: собрать",
                     p => (p.Kind == QuestPlaceKind.Resource && (p.ForItem == 0 || items.Contains(p.ForItem)))
+                         || (p.Kind == QuestPlaceKind.Vendor && items.Contains(p.ForItem))
                          || (p.Kind == QuestPlaceKind.Monster && mobs.Contains(p.Tid))) { After = taken },
                 QuestGoals.Reach => new Node(QuestStepKind.Do, q, c, $"{Title(q)}: дойти до места", p => p.Kind == QuestPlaceKind.Zone) { After = taken },
                 QuestGoals.Instant when c?.WaitSeconds is > 0 and var seconds =>

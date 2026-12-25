@@ -33,7 +33,7 @@ public sealed partial class QuestBehavior
 
     // Почему вариант подготовленного квеста сейчас не делаю (нет денег или места, застрял) — группе: строка отложена у всех
     private IEnumerable<QuestHold> PreparedHolds(BrainContext c)
-        => _queueRun is not { } run ? [] : run.Rank.Keys.Where(id => PreparedOf(id) is not null).Select(id =>
+        => _queueRun is not { } run ? [] : run.Rank.Keys.Where(id => _preparedWhy.ContainsKey(id) || PreparedOf(id) is not null).Select(id =>
             _preparedWhy.TryGetValue(id, out var lack) ? new QuestHold(id, NameOf(c, id), lack, null)
             : run.Queue.IsStuck(id, c.Now) && run.Queue.Stuck.TryGetValue(id, out var stuck)
                 ? new QuestHold(id, NameOf(c, id), "застряло: " + stuck.Why.Replace($"у {c.World.Host.Name}: ", ""), stuck.Until) : null).OfType<QuestHold>();
@@ -110,10 +110,12 @@ public sealed partial class QuestBehavior
         foreach (var id in job.Ids)
         {
             _queueRun?.Queue.MarkStuckUntilStart(id, why);
+            if (job.Craft is null)
+                _queueRun?.Queue.WaitsBuyer(id, c.World.Host.Name);
             _stuckMarked.Add(id);
         }
         _plan = null;
-        c.Alarm($"stones-{job.Quest.Key}", $"«{job.Quest.Title}»: {why}");
+        c.Alarm($"stones-{job.Quest.Key}", $"«{job.Quest.Title.Trim('«', '»')}»: {why}");
     }
 
     // Задание — вариант (или его часть), который ждёт предметов: его шаг не делаем

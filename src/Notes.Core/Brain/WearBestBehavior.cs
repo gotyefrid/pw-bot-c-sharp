@@ -93,7 +93,9 @@ public sealed class WearBestBehavior : IBehavior
             return false;
 
         var skipped = new List<(InventoryItem Item, string Why)>();
-        var pick = WearBest.Pick(w with { Inventory = w.Inventory.Where(i => !_failed.Contains(i.Tid)).ToList() }, catalog, c.RewardGear, skipped);
+        // Надетую вещь задание не увидит
+        var keep = c.Keep(_ => true);
+        var pick = WearBest.Pick(w with { Inventory = w.Inventory.Where(i => !_failed.Contains(i.Tid) && !keep.Contains(i.Tid)).ToList() }, catalog, c.RewardGear, skipped);
         foreach (var (item, why) in skipped.Where(s => _told.Add(s.Item.Tid)))
             c.Log.Info($"Не надеваю «{item.Name ?? $"tid {item.Tid}"}» — {why}");
         if (pick is null)

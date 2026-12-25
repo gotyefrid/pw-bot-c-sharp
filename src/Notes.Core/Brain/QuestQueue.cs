@@ -40,6 +40,9 @@ public sealed record QuestStuck(string Why, DateTime? Until, int Tries)
 {
     /// <summary>Снимает и новый «Старт», а не только «Повторить».</summary>
     public bool UntilStart { get; init; }
+
+    /// <summary>Ник того, кому не хватает предмета, который игрок может купить сам: появится в сумке — застрявшее снова в работе.</summary>
+    public string? Buyer { get; init; }
 }
 
 /// <summary>Сохранить строки и выбор очереди; возвращает, какими они стали.</summary>
@@ -101,6 +104,16 @@ public sealed class QuestQueue(IReadOnlyList<QuestQueueRow>? rows = null, QuestQ
 
     /// <summary>Застряло до «Повторить» или нового «Старт» (<see cref="Started"/>).</summary>
     public QuestStuck MarkStuckUntilStart(int id, string why) => _stuck[id] = new QuestStuck(why, null, 1) { UntilStart = true };
+
+    /// <summary>Застрявшее ждёт, пока у <paramref name="nick"/> появится предмет (<see cref="QuestStuck.Buyer"/>).</summary>
+    public void WaitsBuyer(int id, string nick)
+    {
+        if (_stuck.TryGetValue(id, out var stuck))
+            _stuck[id] = stuck with { Buyer = nick };
+    }
+
+    /// <summary>Предмет появился — звено снова в работе.</summary>
+    public void Bought(int id) => _stuck.TryRemove(id, out _);
 
     /// <summary>Бот запущен заново: что застряло до «Старт» — снова в работе.</summary>
     public void Started()

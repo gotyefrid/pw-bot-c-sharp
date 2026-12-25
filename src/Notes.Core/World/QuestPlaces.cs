@@ -7,9 +7,9 @@ namespace Notes.Core.World;
 
 /// <summary>
 /// Что за место у задания: кто даёт, кому сдать, где мобы цели, где ресурсы для предметов цели, зона «дойти до места», зона, где
-/// задание выдаётся само.
+/// задание выдаётся само, торговец с предметом цели, который бот купит.
 /// </summary>
-public enum QuestPlaceKind { Giver, Award, Monster, Resource, Zone, Delivery }
+public enum QuestPlaceKind { Giver, Award, Monster, Resource, Zone, Delivery, Vendor }
 
 /// <summary>
 /// Место задания: вид и tid (у зоны 0), ближайшая к персонажу точка (null — мест не знаем), сколько точек известно. У ресурса —
@@ -45,7 +45,9 @@ public static class QuestPlaces
     /// у места на другой карте — её номер и дверь к ней на карте перса (двери с уровня выше <paramref name="level"/> — не путь; null —
     /// уровень не смотрим; двери нет — <see cref="QuestPlace.NoDoor"/>), ближайшая точка — к месту, где перенесёт.
     /// </summary>
-    public static IReadOnlyList<QuestPlace> Of(QuestCard card, GuidePoints guide, MineSources mines, Position from, string? map = null, int? level = null)
+    /// <param name="sellers">У кого бот купит предмет цели сам (tid, сколько нужно); такой предмет не копаем. null — не покупаем.</param>
+    public static IReadOnlyList<QuestPlace> Of(QuestCard card, GuidePoints guide, MineSources mines, Position from, string? map = null, int? level = null,
+        Func<uint, int, IReadOnlyList<Vendor>>? sellers = null)
     {
         var q = card.Quest;
         var places = new List<QuestPlace>();
@@ -72,7 +74,20 @@ public static class QuestPlaces
             places.Add(Place(QuestPlaceKind.Award, q.AwardNpc));
         places.AddRange(q.Monsters.Select(m => m.Tid).Distinct().Select(tid => Place(QuestPlaceKind.Monster, tid)));
 
-        var resources = q.Items.SelectMany(i => mines.Giving(i.Tid).Select(mine => (Mine: mine, Item: i.Tid)))
+        var bought = new HashSet<uint>();
+        foreach (var item in q.Items)
+        {
+            if (sellers?.Invoke(item.Tid, item.Need) is not { Count: > 0 } vendors)
+                continue;
+            bought.Add(item.Tid);
+            // Торговцы — основного мира
+            var world = IsWorld(here);
+            var origin = world ? from : maps.Transfers.FirstOrDefault(t => t.To == GameMaps.WorldId && t.From != GameMaps.WorldId)?.Target ?? from;
+            var near = vendors.OrderBy(v => v.At.HorizontalDistanceTo(origin)).First();
+            places.Add(Way(new QuestPlace(QuestPlaceKind.Vendor, (uint)near.Tid, near.At, vendors.Count) { ForItem = item.Tid, Map = world ? null : GameMaps.WorldId }));
+        }
+
+        var resources = q.Items.Where(i => !bought.Contains(i.Tid)).SelectMany(i => mines.Giving(i.Tid).Select(mine => (Mine: mine, Item: i.Tid)))
             .Concat(mines.ForQuest(q.Id).Select(mine => (Mine: mine, Item: 0u)))
             .GroupBy(r => r.Mine).Select(g => g.First());
         places.AddRange(resources.Select(r => Place(QuestPlaceKind.Resource, r.Mine) with { ForItem = r.Item }));

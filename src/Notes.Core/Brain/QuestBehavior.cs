@@ -60,21 +60,47 @@ public sealed record QuestGuide(GuidePoints Points, IReadOnlyDictionary<int, Que
     public IReadOnlyList<Quests.PreparedQuest> Prepared { get; init; } = [];
 
     /// <summary>
-    /// Что не продавать и не убирать в банк: камни подготовленных квестов, которые стоят в очереди (своей или группы
-    /// <paramref name="group"/>) или взяты. Решаем только про <paramref name="listed"/> — что стоит в списках и лежит в сумке: в режимах без
+    /// Что не продавать, не убирать в банк и не надевать: предметы взятых заданий очереди (своей или группы <paramref name="group"/>) и камни
+    /// подготовленных квестов, которые в ней стоят или взяты. Решаем только про <paramref name="listed"/> — что стоит в списках и лежит в сумке: в режимах без
     /// заданий журнала в снимке нет, и ради них он читается отдельно (<see cref="Journal"/>). Прочитать не вышло — бережём.
     /// </summary>
     public IReadOnlyCollection<uint> Kept(WorldState w, string group, IReadOnlyCollection<uint> listed)
     {
         var asked = Prepared.Where(q => q.Stones.Any(listed.Contains)).ToList();
-        if (asked.Count == 0)
+        var rows = new[] { Queue, group.Length > 0 ? GroupQueue?.Invoke(group) : null }.OfType<QuestQueue>().SelectMany(q => q.State.Rows).ToList();
+        if (listed.Count == 0 || asked.Count == 0 && rows.Count == 0)
             return [];
-        var ids = new[] { Queue, group.Length > 0 ? GroupQueue?.Invoke(group) : null }.OfType<QuestQueue>()
-            .SelectMany(q => q.State.Rows).Select(r => r.Id).ToHashSet();
+        var ids = rows.Select(r => r.Id).ToHashSet();
         var journal = w.Quests;
-        return asked.Where(q => q.Ids.Any(ids.Contains) || (journal ??= Journal?.Invoke()) is null || Quests.PreparedQuests.Taken(q, journal).Count > 0)
-            .SelectMany(q => q.Stones).ToHashSet();
+        var kept = rows.Count == 0 ? [] : NeededBy(rows, journal ??= Journal?.Invoke(), w.Host.Class, listed);
+        return kept.Concat(asked.Where(q => q.Ids.Any(ids.Contains) || (journal ??= Journal?.Invoke()) is null || Quests.PreparedQuests.Taken(q, journal).Count > 0)
+            .SelectMany(q => q.Stones)).ToHashSet();
     }
+
+    // Из listed — предметы целей взятых заданий очереди и то, без чего не взять задание строки. Чьё взятое (звено какой строки), не
+    // узнать — бережём
+    private IEnumerable<uint> NeededBy(IReadOnlyList<QuestQueueRow> rows, IReadOnlyList<QuestInfo>? journal, int? cls, IReadOnlyCollection<uint> listed)
+    {
+        foreach (var quest in journal?.Where(q => q.Goal == QuestGoals.Collect && q.Items.Any(i => listed.Contains(i.Tid))) ?? [])
+        {
+            var root = quest;
+            for (var depth = 0; depth < 8 && root.ParentId != 0 && journal!.FirstOrDefault(q => q.Id == root.ParentId) is { } parent; depth++)
+                root = parent;
+            if (rows.Any(r => r.Id == root.Id || r.Id == quest.Id || r.Chain && Chains?.Invoke()?.Path(r.Id, cls, new HashSet<int>())?.Links.Contains(root.Id) != false))
+                foreach (var item in quest.Items)
+                    yield return item.Tid;
+        }
+        foreach (var row in rows.Where(r => journal?.Any(q => q.Id == r.Id) != true))
+        {
+            if (!_toTake.TryGetValue(row.Id, out var needs) && Card?.Invoke(row.Id) is { } card)
+                _toTake[row.Id] = needs = card.NeedItems?.Select(i => i.Tid).ToList() ?? [];
+            foreach (var tid in needs ?? [])
+                yield return tid;
+        }
+    }
+
+    // Что нужно, чтобы взять задание (номер → предметы): записи заданий не меняются
+    private readonly Dictionary<int, IReadOnlyList<uint>> _toTake = [];
 
     /// <summary>Прочитать журнал заданий сейчас, мимо снимка; null — не вышло или читать нечем.</summary>
     public Func<IReadOnlyList<QuestInfo>?>? Journal { get; init; }
@@ -351,13 +377,15 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     // Что делали на прошлом ходу — для табло группы: Status в начале хода сброшен, а факты кладутся раньше, чем он станет новым.
     // Только прошлый ход: без статуса на нём — пусто, а не давнее (и после Reset — пусто)
     private string? _doing;
+    // У отказанных «нет нужных предметов»: всё ли уже есть
+    private string _needs = "";
 
     public QuestReport? Report => _report;
 
     /// <summary>
     /// Свой разговор с NPC (взять, сдать, шаги после сдачи) или ждём на месте задания: окно NPC — наше, его не трогают.
     /// </summary>
-    public string? InMiddle => _stones.Talking ? "добываю камни" : _stage != Stage.Idle ? "говорю с NPC"
+    public string? InMiddle => _stones.Talking ? "говорю с торговцем" : _stage != Stage.Idle ? "говорю с NPC"
         : _zoneWait is { Kind: QuestStepKind.Do } ? "жду на месте задания" : null;
 
     public bool Tick(BrainContext c)
@@ -417,6 +445,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             Counted(c, quests, waiting.Kind, waiting.Quest);
         var plan = Plan(c, quests);
         Stones(c, plan, quests);
+        Goods(c, plan, quests);
         var task = Team(c, plan);
         if (c.StopReason is not null)
             return true;
@@ -505,7 +534,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         else
         {
             var going = _stones.Go(c, job);
-            Status = _stones.Status ?? "камни: ищу другого NPC";
+            Status = _stones.Status ?? "ищу другого NPC";
             return going;
         }
 
@@ -553,7 +582,13 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         var journal = Journal(quests);
         var progress = string.Concat(quests.SelectMany(q => q.Monsters.Select(m => Enough(w, q, m)).Concat(q.Items.Select(i => w.QuestItemHave(i) >= i.Need)))
             .Select(done => done ? '1' : '0'));
+        // Не дали из-за предметов: игрок их достал — спросить игру снова
+        var needs = string.Concat(_refusedCodes.Where(r => r.Value == NoItems).Select(r => Lacks(w, Card(r.Key)?.NeedItems).Count == 0 ? '1' : '0'));
+        if (needs != _needs && needs.Contains('1'))
+            _offers = null;
+        _needs = needs;
         QueueTick(c, quests);
+        var goods = GoodsNow(c);
         var rules = Rules(c);
         if (rules != _rules)
             RulesChanged(c, rules);
@@ -574,7 +609,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         var queued = _queueRun is not null;
         _plan = QuestPlanner.Plan(c.World, quests,
             _offers.Where(q => !_refused.ContainsKey(q.Id) && (queued || !Skipped(c, q) && QuestRules.CannotDo(q, settings) is null)), Card,
-            (card, at) => QuestPlaces.Of(card, _guide.Points, mines?.Invoke() ?? MineSources.Empty, at, c.World.MapFolder, c.World.Host.Level), c.World.Host.Position, _reached,
+            (card, at) => QuestPlaces.Of(card, _guide.Points, mines?.Invoke() ?? MineSources.Empty, at, c.World.MapFolder, c.World.Host.Level, queued ? goods.Sellers : null), c.World.Host.Position, _reached,
             queued ? null : q => Skipped(c, q), null,
             queued ? new QueueOrder(q => QueueRank(c, q), q => TurnInHeld(c, q), _flushing) : null);
         _flushing = queued && _plan.Flushing;
@@ -1088,8 +1123,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         var what = string.Join(", ", items.Select(i => $"предмет {i.Tid} {w.QuestItemHave(i)}/{i.Need}"));
         Status = $"задание {QuestPlanner.Title(quest)}: {what}";
         if (mines.Count == 0)
-            return StopOrStuck(c, quest, $"Задание {QuestPlanner.Title(quest)}: не знаю, где взять {what} (ресурса с ним нет в справочнике) — останавливаюсь",
-                $"не знаю, где взять {what}: ресурса с ним нет в справочнике");
+            return NoSource(c, quest, items);
 
         if (c.Mine.OfType<GatherAction>().FirstOrDefault() is { } digging)
         {
@@ -1775,6 +1809,12 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             _queueRun is null ? null : QueueOffers(c)) ?? []).ToList();
         if (problem is not null)
             c.Say("quest-check", $"Проверка «можно взять» не вышла ({problem}) — беру из списка игры", LogLevel.Warning, 60);
+        // Не даёт только из-за предметов, а бот их купит, — берём
+        foreach (var buy in refused.Where(r => r.Code == NoItems && _queueRun is not null && CanBuyToTake(c, r.Quest)).ToList())
+        {
+            refused.Remove(buy);
+            takeable.Add(buy.Quest);
+        }
         // Что не даёт сама игра — по причинам; служебные без названия и уже взятые не показываем
         _gameRefused = refused.Where(r => r.Quest.Name.Trim().Length > 0 && c.World.Quests?.Any(t => t.Id == r.Quest.Id) != true)
             .GroupBy(r => QuestRefusals.Text(r.Code) ?? "")
