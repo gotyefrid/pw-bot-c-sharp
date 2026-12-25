@@ -30,7 +30,7 @@ public sealed class StatusPanel : ObservableObject
     public string TargetName { get; private set; } = "Нет цели";
 
     private string _targetLine = "Нет цели";
-    /// <summary>«Цель: Волк · HP 120 · … · бьёт вас» или «Нет цели».</summary>
+    /// <summary>«Цель: Волк · бежит, бьёт вас · HP 120 · …» или «Нет цели»: важное — раньше, конец в узком окне обрезается.</summary>
     public string TargetLine { get => _targetLine; private set => SetProperty(ref _targetLine, value); }
 
     private string _petLine = "Пета нет";
@@ -54,7 +54,7 @@ public sealed class StatusPanel : ObservableObject
 
         var target = w.Target;
         TargetName = target?.Name ?? (h.TargetWid == 0 ? "Нет цели" : "Цель вне списка мобов");
-        TargetLine = target is null ? TargetName : $"Цель: {target.Name} · HP {target.Hp} · {target.Offset} · {StateText(target, w)}";
+        TargetLine = target is null ? TargetName : $"Цель: {target.Name}{StateText(target, w)} · HP {target.Hp} · {target.Offset}";
 
         var pet = w.Pet;
         var active = pet?.ActiveCage is int cage ? pet.InCage(cage) : null;
@@ -85,7 +85,8 @@ public sealed class StatusPanel : ObservableObject
             state += ", бьёт вас";
         else if (n.TargetWid != 0 && n.TargetWid == w.Pet?.ActiveWid)
             state += ", бьёт пета";
-        return state;
+        state = state.TrimStart(',', ' ');
+        return state.Length > 0 ? $" · {state}" : "";
     }
 
     private static double Percent(int value, int max) => max <= 0 ? 0 : Math.Max(0, Math.Min(100, value * 100.0 / max));

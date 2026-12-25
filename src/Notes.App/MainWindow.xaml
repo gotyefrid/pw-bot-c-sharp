@@ -21,12 +21,14 @@
         </MenuItem.Icon>
       </MenuItem>
       <Separator Visibility="{Binding InGroup, Converter={StaticResource Visible}}" />
-      <MenuItem Header="{Binding StartGroupText}" Command="{Binding StartGroupCommand}" Visibility="{Binding InGroup, Converter={StaticResource Visible}}">
+      <MenuItem Header="{Binding StartGroupText}" Command="{Binding StartGroupCommand}" Visibility="{Binding InGroup, Converter={StaticResource Visible}}"
+                ToolTip="Запустить ботов всех подключённых вкладок группы. Пати собирается и держится и без запуска ботов">
         <MenuItem.Icon>
           <TextBlock Text="▶" FontSize="10" HorizontalAlignment="Center" VerticalAlignment="Center" />
         </MenuItem.Icon>
       </MenuItem>
-      <MenuItem Header="{Binding StopGroupText}" Command="{Binding StopGroupCommand}" Visibility="{Binding InGroup, Converter={StaticResource Visible}}">
+      <MenuItem Header="{Binding StopGroupText}" Command="{Binding StopGroupCommand}" Visibility="{Binding InGroup, Converter={StaticResource Visible}}"
+                ToolTip="Остановить ботов группы. Пати при этом держится: её держит сторож вкладки">
         <MenuItem.Icon>
           <TextBlock Text="■" FontSize="10" HorizontalAlignment="Center" VerticalAlignment="Center" />
         </MenuItem.Icon>

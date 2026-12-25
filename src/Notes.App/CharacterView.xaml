@@ -207,7 +207,8 @@
             </Style>
           </StackPanel.Style>
           <ComboBox ItemsSource="{Binding Modes}" DisplayMemberPath="Title" SelectedValuePath="Mode" SelectedValue="{Binding Mode}"
-                    AutomationProperties.Name="Режим" ToolTip="Чем занимается бот у этого персонажа. Смена режима останавливает бота" />
+                    AutomationProperties.Name="Режим" PreviewMouseWheel="ModeWheel"
+                    ToolTip="Чем занимается бот у этого персонажа. Смена режима останавливает бота" />
           <DockPanel Margin="2,3,2,0">
             <TextBlock DockPanel.Dock="Right" Text="{Binding Status.HostDetails}" Style="{StaticResource Muted}" />
             <TextBlock Text="{Binding Status.HostName}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" />
@@ -256,8 +257,8 @@
               </Style.Triggers>
             </Style>
           </StackPanel.Style>
-          <!-- Длинное (причина остановки) — до двух строк, целиком — в подсказке -->
-          <TextBlock Text="{Binding BotState}" ToolTip="{Binding BotState}" FontWeight="SemiBold" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="36" />
+          <!-- Высота постоянная: текст меняется на ходу, и вкладки под полосой прыгали бы. Длинное — целиком в подсказке -->
+          <TextBlock Text="{Binding BotState}" ToolTip="{Binding BotState}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Height="18" />
           <TextBlock Text="{Binding Status.TargetLine}" ToolTip="{Binding Status.TargetLine}" Style="{StaticResource Muted}" TextTrimming="CharacterEllipsis" />
           <TextBlock Text="{Binding Status.PetLine}" ToolTip="{Binding Status.PetLine}" Style="{StaticResource Muted}" TextTrimming="CharacterEllipsis" />
         </StackPanel>

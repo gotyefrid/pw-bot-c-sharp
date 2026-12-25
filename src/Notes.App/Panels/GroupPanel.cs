@@ -92,7 +92,7 @@ public sealed record AddChip(string Nick, ICommand Command);
 public sealed class GroupCardVm : ObservableObject
 {
     private readonly GroupPanel _panel;
-    private string _title = "", _summary = "", _hint = "", _warning = "", _step = "";
+    private string _title = "", _summary = "", _hint = "", _warning = "", _step = "", _startHint = "";
     private Brush _tone = GroupColors.OfTone(GroupTone.Gray);
     private bool _mine, _started, _keepLeader = true;
     private int _wait;
@@ -125,7 +125,7 @@ public sealed class GroupCardVm : ObservableObject
     public string Warning { get => _warning; private set { if (SetProperty(ref _warning, value)) OnPropertyChanged(nameof(HasWarning)); } }
     public bool HasWarning => _warning.Length > 0;
     /// <summary>Пока боты группы стоят: где их запустить.</summary>
-    public string StartHint => $"Боты стоят. Запустить: правый щелчок по персонажу вверху → «Старт группы\u00A0{Id}»";
+    public string StartHint { get => _startHint; private set => SetProperty(ref _startHint, value); }
     public bool IsStarted => _started;
     public bool Mine { get => _mine; private set => SetProperty(ref _mine, value); }
 
@@ -166,6 +166,8 @@ public sealed class GroupCardVm : ObservableObject
         Warning = view.Warning ?? "";
         Step = TeamView.StepText(view, view.StepQuest is { } s && _panel.ConnectionOf(info.Members) is { } conn ? conn.LevelsLater(s.Quest, s.Root) : default);
         _started = view.Started;
+        StartHint = view.Members.Any(m => m.Connected) ? $"Боты стоят. Запустить: правый щелчок по персонажу вверху → «Старт группы\u00A0{Id}»"
+            : "Боты стоят. Сначала подключите клиенты персонажей группы";
         OnPropertyChanged(nameof(IsStarted));
         if (_keepLeader != info.KeepLeader)
         {

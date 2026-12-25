@@ -28,6 +28,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         // Маленький экран: окно не больше рабочей области
         Width = Math.Min(Width, SystemParameters.WorkArea.Width);
+        MinHeight = Math.Min(MinHeight, SystemParameters.WorkArea.Height);
         Height = Math.Min(Height, SystemParameters.WorkArea.Height);
         _host = new MainViewModel(AppDomain.CurrentDomain.BaseDirectory, new WindowDialogs(this));
         DataContext = _host;

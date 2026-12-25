@@ -261,6 +261,9 @@ public partial class CharacterView : UserControl
             _model.Route.EditSelected();
     }
 
+    // Колёсико над закрытым списком режимов листало бы их, а смена режима останавливает бота
+    private void ModeWheel(object sender, System.Windows.Input.MouseWheelEventArgs e) => e.Handled = !((ComboBox)sender).IsDropDownOpen;
+
     private void RouteTableSized(object sender, SizeChangedEventArgs e) => Stretch(RouteTable, RouteWhat);
 
     private void ClickerTableSized(object sender, SizeChangedEventArgs e) => Stretch(ClickerTable, ClickerWhat, ClickerWhen);
