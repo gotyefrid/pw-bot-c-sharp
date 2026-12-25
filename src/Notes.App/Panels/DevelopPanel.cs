@@ -117,7 +117,6 @@ public sealed class DevelopPanel : ObservableObject
 
     // ---- «Вложить сейчас» ----
 
-    public bool CanSpend => _spend.Ready;
     /// <summary>Что вложит кнопка, почему нельзя или чем кончилось; то же, что в строке бота, второй раз не пишем.</summary>
     public string SpendText => OwnPlan && _spend.Note.Text == Note ? "" : _spend.Note.Text;
     public bool HasSpendText => SpendText.Length > 0;
@@ -286,7 +285,7 @@ public sealed class DevelopPanel : ObservableObject
         var skill = !_settings().Develop.AutoSkills ? new DevelopNote("Выключено — скиллы учите сами", DevelopNoteKind.Idle)
             : !_running() ? new DevelopNote("Бот стоит — скиллы учу только в работе", DevelopNoteKind.Idle)
             : _skillNote() ?? new DevelopNote("Скиллы: жду своей очереди (вне боя и разговора с NPC)", DevelopNoteKind.Waiting);
-        var key = string.Join("|", _spend.Ready, _spend.Note, develop.OwnPlan, CanPlan, string.Join(";", PlanLines), KeepMoneyHint, LearnEveryHint, skill.Text, skill.Kind, sheet.Problem, sheet.Level, sheet.Free, sheet.OwnUnknown, sheet.Next, sheet.Note,
+        var key = string.Join("|", _spend.Note, develop.OwnPlan, CanPlan, string.Join(";", PlanLines), KeepMoneyHint, LearnEveryHint, skill.Text, skill.Kind, sheet.Problem, sheet.Level, sheet.Free, sheet.OwnUnknown, sheet.Next, sheet.Note,
             string.Join(";", sheet.Lines), string.Join(";", sheet.Levels));
         if (key == _shown)
             return;

@@ -1338,8 +1338,7 @@
                       IsEnabled="{Binding Develop.CanPlan}" ToolTipService.ShowOnDisabled="True"
                       ToolTip="Цели по уровням, что получится и график. Нужен подключённый персонаж" />
               <Button Style="{StaticResource ButtonBase}" Content="Вложить сейчас" Click="SpendStats"
-                      IsEnabled="{Binding Develop.CanSpend}" ToolTipService.ShowOnDisabled="True"
-                      ToolTip="Вложить свободные очки прямо сейчас — столько, сколько вложил бы бот. Работает и когда бот стоит, и когда «Вкладывать очки сам» выключено. Вернуть вложенное нельзя" />
+                      ToolTip="Вложить свободные очки прямо сейчас — столько, сколько вложил бы бот. Работает и когда бот стоит, и когда «Вкладывать очки сам» выключено. Нечего или нельзя — ничего не изменится, причина будет под кнопкой. Вернуть вложенное нельзя" />
             </WrapPanel>
             <TextBlock Text="{Binding Develop.SpendText}" TextWrapping="Wrap" FontSize="11.5" Margin="0,4,0,0"
                        Visibility="{Binding Develop.HasSpendText, Converter={StaticResource Visible}}">

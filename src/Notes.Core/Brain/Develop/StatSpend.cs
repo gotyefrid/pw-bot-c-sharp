@@ -9,7 +9,7 @@ namespace Notes.Core.Brain.Develop;
 
 /// <summary>
 /// Кнопка «Вложить сейчас» карточки «Развитие»: вкладывает то же, что вложил бы бот (<see cref="StatStep"/>), и при стоящем боте, и при
-/// выключенной галочке. Всё — в потоке окна, кроме самой отправки.
+/// выключенной галочке. Нажать можно всегда: нельзя или нечего — «Ничего не изменилось» с причиной. Всё — в потоке окна, кроме самой отправки.
 /// </summary>
 public sealed class StatSpend(ILogger log)
 {
@@ -19,18 +19,16 @@ public sealed class StatSpend(ILogger log)
     private string? _nick;
     // Нажали (в том числе ещё висит вопрос); очки уже отправляем
     private bool _busy, _sending;
-    // Нажали, а характеристики ещё не устоялись — ждём снимка, где устоялись
+    // Характеристики ещё не устоялись — ждём снимка, где устоялись
     private TaskCompletionSource<bool>? _settling;
     private static readonly TimeSpan SettleLimit = TimeSpan.FromSeconds(15);
-    // Только что отправили: снимок в окне ещё может быть прежним, со старыми числами кнопку не включать
-    private bool _justSent;
     private StatHold? _hold;
-    // Чем кончилось, когда и при каких уровне и очках
-    private (string Text, bool Ok, DateTime Time, (int Level, int? Points) At)? _result;
-    private static readonly TimeSpan DoneShown = TimeSpan.FromMinutes(1);
 
-    /// <summary>Кнопку можно нажать: есть что вложить и расчёт верен.</summary>
-    public bool Ready { get; private set; }
+    private enum Outcome { Done, Nothing, Failed }
+
+    // Чем кончилось, когда и при каких уровне и очках
+    private (string Text, Outcome Outcome, DateTime Time, (int Level, int? Points) At)? _result;
+    private static readonly TimeSpan DoneShown = TimeSpan.FromMinutes(1);
 
     /// <summary>Строка у кнопки: что вложу, почему нечего или чем кончилось.</summary>
     public DevelopNote Note { get; private set; } = NoHost;
@@ -52,32 +50,49 @@ public sealed class StatSpend(ILogger log)
             _step = step(world);
         }
         if (world is null || _steady.Wait(world.Time) is null)
-        {
-            _justSent = false;
             _settling?.TrySetResult(true);
-        }
         Show();
     }
 
+    // Почему вкладывать нельзя или нечего; null — есть что вложить
+    private DevelopNote? Why()
+        => _world is not { } w ? NoHost
+            : w.Host.IsDead ? StatStep.Wait("персонаж погиб — нажмите, когда встанет")
+            : StatStep.Unready(w)
+              ?? (TargetSelector.Aggressor(w) is not null ? StatStep.Wait("идёт бой — нажмите, когда закончится") : StatStep.Busy(w, fight: false))
+              ?? (_hold?.Why(w) is { } held ? StatStep.Wait(held) : null)
+              // Расчёт не сошёлся — вещь могли сменить только что
+              ?? (_step!.Refused is not null ? _steady.Wait(w.Time) : null) ?? (_step.Add is null ? _step.Note : null);
+
     private void Show()
     {
-        var why = _world is not { } w ? NoHost
-            : w.Host.IsDead ? new DevelopNote("Персонаж погиб — очки вложу, когда встанет", DevelopNoteKind.Waiting)
-            : StatStep.Unready(w) ?? StatStep.Busy(w, TargetSelector.Aggressor(w) is not null)
-              ?? (_hold?.Why(w) is { } held ? StatStep.Wait(held) : null)
-              // Есть что вложить — кнопка живая, устояться ждём после нажатия; расчёт не сошёлся — вещь могли сменить только что
-              ?? (_justSent || _step!.Refused is not null ? _steady.Wait(w.Time) : null) ?? (_step!.Add is null ? _step.Note : null);
-        Ready = !_busy && why is null;
-        // Удача на виду минуту, если нет ничего важнее; неудача — пока персонаж прежний
-        if (_result is { } last && _world is { } now
-            && (last.Ok ? Ready || why?.Kind == DevelopNoteKind.Problem || now.Time - last.Time > DoneShown : last.At != At))
+        var why = Why();
+        // Удача на виду минуту, если нет ничего важнее; «ничего» — пока причина в силе, но не дольше; неудача — пока персонаж прежний
+        if (_result is { } last && (last.Outcome == Outcome.Done
+                ? why is null || _world is null || why.Kind == DevelopNoteKind.Problem || Old(last.Time)
+                : last.At != At || last.Outcome == Outcome.Nothing && (why is null || Old(last.Time))))
             _result = null;
         var next = why ?? new DevelopNote($"Сейчас вложу: {StatBuild.Text(_step!.Add!)}{_step.Why}", DevelopNoteKind.Waiting);
-        // После неудачи — и что дальше: когда можно снова и сколько вложу
-        Note = _settling is not null ? new DevelopNote("Сейчас вложу — жду пару секунд, пока характеристики устоятся", DevelopNoteKind.Doing)
+        Note = _settling is not null ? new DevelopNote("Жду пару секунд, пока характеристики устоятся", DevelopNoteKind.Doing)
             : _sending ? new DevelopNote("Вкладываю…", DevelopNoteKind.Doing)
-            : _world is null || _result is not { } r ? next
-            : r.Ok ? new DevelopNote(r.Text, DevelopNoteKind.Doing) : new DevelopNote($"{r.Text}. {next.Text}", DevelopNoteKind.Problem);
+            : _result is not { } r ? next
+            : r.Outcome switch
+            {
+                Outcome.Done => new DevelopNote(r.Text, DevelopNoteKind.Doing),
+                Outcome.Nothing => new DevelopNote(r.Text, DevelopNoteKind.Waiting),
+                // И что дальше: когда можно снова и сколько вложу
+                _ => new DevelopNote($"{r.Text}. {next.Text}", DevelopNoteKind.Problem),
+            };
+    }
+
+    private bool Old(DateTime at) => _world is { } w && w.Time - at > DoneShown;
+
+    private void End(string text, Outcome outcome) => _result = (text, outcome, _world?.Time ?? default, At);
+
+    private static string Nothing(string why)
+    {
+        const string no = "Не вкладываю: ";
+        return "Ничего не изменилось" + (why.StartsWith(no, StringComparison.Ordinal) ? ": " + why.Substring(no.Length) : ". " + why);
     }
 
     private (int, int?) At => (_world?.Host.Level ?? 0, _world?.Host.StatPoints);
@@ -88,15 +103,16 @@ public sealed class StatSpend(ILogger log)
     /// <param name="shown">Состояние сменилось — перерисовать.</param>
     public async Task Press(Func<string, bool>? confirm, Func<HostStats, WorldState, Task<AgentResult>> send, Action shown)
     {
-        if (!Ready || _step?.Add is not { } add)
+        // Прошлое нажатие ещё не кончилось — второй раз не шлём
+        if (_busy)
             return;
-        var (nick, why, text) = (_nick, _step.Why, StatBuild.Text(add));
-        _busy = true;
+        var nick = _nick;
+        (_busy, _result) = (true, null);
         try
         {
-            if (confirm?.Invoke(StatQuestions.Now(add, why)) == false)
-                return;
-            if (_world is { } seen && _steady.Wait(seen.Time) is not null)
+            // Числа только что сменились или прошлые очки ушли, а снимок ещё прежний — сначала дождаться верных
+            if (_world is { } seen && _steady.Wait(seen.Time) is not null
+                && (Why() is null || _hold?.Why(seen) is not null || _step!.Refused is not null))
             {
                 // Продолжение — не внутри Look
                 _settling = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -105,10 +121,24 @@ public sealed class StatSpend(ILogger log)
                 await Task.WhenAny(_settling.Task, Task.Delay(SettleLimit));
                 _settling = null;
             }
-            // Пока отвечали и ждали, снимки шли: согласие было на другие числа
-            if (_nick != nick || _world is not { } world || _step?.Add != add || _steady.Wait(world.Time) is not null)
+            if (Why() is { } no)
             {
-                _result = ("Очки не вложены: персонаж или его характеристики за это время сменились — нажмите ещё раз", false, _world?.Time ?? default, At);
+                End(Nothing(no.Text), Outcome.Nothing);
+                return;
+            }
+            var (add, why) = (_step!.Add!, _step.Why);
+            var text = StatBuild.Text(add);
+            var same = _nick == nick;
+            if (same && _steady.Wait(_world!.Time) is null)
+            {
+                if (confirm?.Invoke(StatQuestions.Now(add, why)) == false)
+                    return;
+                // Пока отвечали, снимки шли: согласие было на другие числа
+                same = _nick == nick && _step?.Add == add;
+            }
+            if (!same || _world is not { } world || _steady.Wait(world.Time) is not null)
+            {
+                End(Nothing("Не вкладываю: персонаж или его характеристики за это время сменились — нажмите ещё раз"), Outcome.Failed);
                 return;
             }
             _sending = true;
@@ -130,9 +160,13 @@ public sealed class StatSpend(ILogger log)
             // Персонажа за это время сменили — итог не про него
             if (_nick != nick)
                 return;
-            _result = (result.Ok ? $"Вложено: {text}" : $"Очки вложить не вышло: {result.Text}", result.Ok, world.Time, At);
+            // Ушли ли очки, помнит StatHold: не ушли — точно ничего не изменилось
+            if (result.Ok)
+                End($"Вложено: {text}", Outcome.Done);
+            else
+                End(_hold?.Why(world) is null ? Nothing("Не вкладываю: " + result.Text) : $"Очки вложить не вышло: {result.Text}", Outcome.Failed);
+            // Снимок в окне ещё может быть прежним: следующее нажатие сначала дождётся нового
             _steady.Reset();
-            _justSent = true;
         }
         finally
         {
