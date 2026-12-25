@@ -178,6 +178,24 @@ public sealed class PotionStockTests
         Assert.DoesNotContain(_log, e => e.Message.Contains("не дойти до торговца"));
     }
 
+    // Не взлетел — дальше пешком к тому же торговцу
+    [Fact]
+    public void Urgent_TakeOffFailed_KeepsVendor()
+    {
+        Potions(SmallHp, 1);
+        (_settings.Walk.UseFlight, _settings.Walk.FlyFrom, _world.HasFlyer) = (true, 50, true);
+        _vendors.Add(new Vendor(2193, "Торговец", new Position(400, 0, 0), Goods));
+        var driver = new FakeDriver(_actions, _world) { Estimates = (_, _) => (60, 40) };
+        _brain = Create(driver);
+        for (var i = 0; i < 40 && !(driver.State.Status == DriveStatus.Walking && driver.Options?.Air is not null); i++)
+            Tick();
+        driver.Finish(DriveStatus.Failed, "не взлетел за 3 раза");
+        Tick();
+        Tick();
+        Assert.Contains(_log, e => e.Message.Contains("хожу пешком"));
+        Assert.DoesNotContain(_log, e => e.Message.Contains("не дойти до торговца"));
+    }
+
     // Меньше десятой части — автопутём к ближайшему торговцу карты, там купить
     [Fact]
     public void Urgent_GoesToNearestVendorOfMap()

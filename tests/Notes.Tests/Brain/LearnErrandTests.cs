@@ -576,6 +576,27 @@ public sealed class LearnErrandTests
         Assert.Equal(4, Learned.Length);
     }
 
+    // Не взлетел — дальше пешком к тому же учителю
+    [Fact]
+    public void TakeOffFailed_WalksToSameTeacher()
+    {
+        (_settings.Walk.UseFlight, _settings.Walk.FlyFrom, _world.HasFlyer) = (true, 50, true);
+        _ = Brain;
+        _driver!.Teleport = false;
+        _driver.Estimates = (_, _) => (60, 40);
+        for (var i = 0; i < 40 && !(_driver.State.Status == DriveStatus.Walking && _driver.Options?.Air is not null); i++)
+            Tick();
+        _driver.Finish(DriveStatus.Failed, "не взлетел за 3 раза");
+        Tick(4);
+        Assert.Contains("хожу пешком", Log);
+        Assert.DoesNotContain("ищу другого учителя", Log);
+        Assert.Null(_driver.Options!.Air);
+        // И пешком не дойти — тогда другой
+        _driver.Finish(DriveStatus.Failed, "пути нет");
+        Tick(4);
+        Assert.Contains("ищу другого учителя", Log);
+    }
+
     // Умер и потерял уровень: учёба 25-го второй раз не наступит — в окне 30-й
     [Fact]
     public void LevelLost_NoteTellsRealNext()

@@ -81,6 +81,8 @@ public sealed class FlightChoice
     private const int MaxLandings = 3;
     // Поход, который продолжим другим способом
     private DriveAction? _goesOn;
+    // Поход, который не взлетел: дальше к той же цели — пешком
+    private DriveAction? _onFootNext;
 
     private readonly List<Refusal> _refused = [];
     // Ход был у других (бой) не дольше этого — та же цель могла уйти на столько, сколько пробегает за это время, м/с
@@ -193,15 +195,19 @@ public sealed class FlightChoice
             return;
         _noFlyTimes = c.World.Map?.Id == _noFlyMap ? _noFlyTimes + 1 : 1;
         (_noFlyUntil, _noFlyMap, _fly) = (c.Now + NoFlyFor, c.World.Map?.Id, false);
+        _onFootNext = outcome.Action as DriveAction;
         c.Log.Warning($"Не взлетел ({outcome.Details}) — {(NoFlyHere(c) ? "до выхода отсюда" : $"{NoFlyFor.TotalMinutes:0} мин")} хожу пешком");
     }
 
     /// <summary>Поход отказал, но к цели продолжим другим способом (пешком вместо полёта или наоборот): она ещё не «недостижимая».</summary>
     public bool GoesOn(DriveAction drive) => ReferenceEquals(drive, _goesOn);
 
-    /// <summary>Поход, который водитель не довёл окончательно (другим способом к цели тоже не пойдём); null — итог о другом.</summary>
+    /// <summary>
+    /// Поход, который водитель не довёл окончательно; null — итог о другом или к цели ещё пойдём другим способом (отказал полёт в воздухе,
+    /// не взлетел).
+    /// </summary>
     public DriveAction? GaveUp(ActionOutcome outcome)
-        => outcome is { Action: DriveAction drive, Status: ActionStatus.Rejected } && !GoesOn(drive) ? drive : null;
+        => outcome is { Action: DriveAction drive, Status: ActionStatus.Rejected } && !GoesOn(drive) && !ReferenceEquals(drive, _onFootNext) ? drive : null;
 
     /// <summary>К цели полёт отказал, а пешком не дойти или сесть негде: ещё раз лётом, его отказ — уже «не дойти».</summary>
     public bool NoWayOnFoot(BrainContext c, Position goal, string what) => Find(c, goal, what) is { NoWayOnFoot: true };
