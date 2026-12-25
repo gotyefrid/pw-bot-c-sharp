@@ -19,7 +19,9 @@ namespace Notes.Core.Brain;
 /// (<c>refused</c>), учим остальные; отказы подряд (<see cref="RefusedInRow"/>) — поход кончен. Дверь на карту учителя не пускает
 /// (<see cref="DoorWait"/>) — на эту карту в этом походе больше не ходим. Погиб <see cref="MaxDeaths"/> раза — поход кончен.</para>
 /// <para>Итог похода — один из двух. <see cref="Result"/>: ступень закрыта (выучил; не дойти; отказы; смерти). Без него поход просто
-/// прекращён (<see cref="Leave"/>), учёба остаётся наступившей: по дороге кончились деньги или дух, учитель молчит, взяли в группу.</para>
+/// прекращён (<see cref="Leave"/>), учёба остаётся наступившей: по дороге кончились деньги или дух, учитель молчит, взяли в группу.
+/// Походов, где ничего не выучил (деньги, молчание), на ступень — не больше <see cref="MaxEmpty"/>; после денег снова выходит только с
+/// запасом на дорогу (<see cref="RoadMoney"/>).</para>
 /// <para>У режима есть «дом» (<paramref name="home"/>, «Бить мобов») — ходим только по своей карте и возвращаемся сами: дороги домой с
 /// другой карты у режима нет.</para>
 /// </summary>
@@ -38,6 +40,8 @@ public sealed class LearnErrand(Func<BrainContext, Spot?>? home)
     private static readonly TimeSpan CloseAgain = TimeSpan.FromSeconds(1);
     public const int RefusedInRow = 3;
     public const int MaxDeaths = 3;
+    /// <summary>Столько походов на ступень могут кончиться ничем: дальше — до следующей.</summary>
+    public const int MaxEmpty = 2;
     // Перс у двери, а карта всё та же: столько своих ходов — не пускает (бой и лечение у двери не в счёт)
     public static readonly TimeSpan DoorWait = TimeSpan.FromSeconds(20);
     private const float DoorNear = 10f;
@@ -60,7 +64,7 @@ public sealed class LearnErrand(Func<BrainContext, Spot?>? home)
     private Trip? _trip;
     private DateTime? _silentSince, _goneSince;
     private DateTime _pauseUntil, _closeUntil, _closeAt;
-    private int _learned, _spirit, _money, _refusedRow, _deaths;
+    private int _learned, _spirit, _money, _refusedRow, _deaths, _empty, _leftWith;
 
     /// <summary>Поход начат и не кончен (и закрыть окно, и дорога домой).</summary>
     public bool Active => _started || _back || Talking;
@@ -80,9 +84,16 @@ public sealed class LearnErrand(Func<BrainContext, Spot?>? home)
     /// <summary>Молчащий учитель: до этого времени новый поход не начинаем.</summary>
     public DateTime RetryAt { get; private set; }
 
+    /// <summary>
+    /// Сколько денег сверх цены и запаса игрока взять в следующий поход: вдвое больше, чем в прошлый раз ушло по дороге (банки, ремонт,
+    /// телепорт), — иначе ходил бы по кругу. 0 — прошлый не сорвался.
+    /// </summary>
+    public int RoadMoney { get; private set; }
+
     public string? Status { get; private set; }
 
-    public void Forget() => Result = null;
+    /// <summary>Ступень закрыта: итог прочитан, пустые походы — с нуля.</summary>
+    public void Forget() => (Result, _empty, RoadMoney) = (null, 0, 0);
 
     /// <summary>Ход похода. true — занят.</summary>
     /// <param name="next">Какой скилл учить следующим из тех, которым учит этот учитель; null — нечего или не хватает.</param>
@@ -128,6 +139,7 @@ public sealed class LearnErrand(Func<BrainContext, Spot?>? home)
         if (!_started)
         {
             (_started, _learned, _spirit, _money, _refusedRow, _deaths, _silentSince, _missedWhy) = (true, 0, 0, 0, 0, 0, null, null);
+            (_door, _atDoor, _leftWith) = (default, default, w.Host.Money ?? 0);
             _missed.Clear();
             _shut.Clear();
         }
@@ -135,9 +147,15 @@ public sealed class LearnErrand(Func<BrainContext, Spot?>? home)
             return Finish(c, $"погиб {_deaths} раза по дороге к учителю{(_learned > 0 ? $", выучил {_learned}" : "")}", problem: true);
         if (_teacher is null && Choose(c, teachers, ready()) is { } why)
         {
-            // Ничего не выучил и нечего: деньги или дух ушли по дороге либо сервер отказал. Закрыть ступень или копить дальше — решит развитие
+            // Ничего не выучил и нечего. Сервер отказал — ступень закрыта: на новом уровне отказ забудется, и пошёл бы снова
+            if (why.Length == 0 && _learned == 0 && _refusedRow > 0)
+                return Finish(c, "учитель отказал, на остальное не хватает или нечего", problem: true);
+            // Деньги или дух ушли по дороге: закрыть ступень или копить дальше — решит развитие
             if (why.Length == 0 && _learned == 0)
             {
+                if (++_empty >= MaxEmpty)
+                    return Finish(c, "и второй раз не хватило денег или духа, когда дошёл до учителя", problem: true);
+                RoadMoney = 2 * Math.Max(0, _leftWith - (w.Host.Money ?? 0));
                 c.Log.Info("Скиллы: учить сейчас не на что или нечего — поход прекращаю");
                 DriveWalk.Forget(c);
                 Leave();
@@ -283,6 +301,8 @@ public sealed class LearnErrand(Func<BrainContext, Spot?>? home)
                 _pauseUntil = c.Now + TalkPause;
                 if (c.Now - _silentSince < SilentLimit)
                     return true;
+                if (_learned == 0 && ++_empty >= MaxEmpty)
+                    return Finish(c, $"{_teacher!.Name} так и не ответил", problem: true);
                 c.Alarm("learn-silent", $"Скиллы: {_teacher!.Name} не отвечает — попробую снова через {SilentPause.TotalMinutes:0} мин");
                 RetryAt = c.Now + SilentPause;
                 Leave();
@@ -415,7 +435,8 @@ public sealed class LearnErrand(Func<BrainContext, Spot?>? home)
     {
         (_teacher, _deal, _step, _trip, _started, _back) = (null, null, null, null, false, false);
         (_silentSince, _goneSince, _pauseUntil, _closeUntil, RetryAt) = (null, null, default, default, default);
-        (Result, Problem, Status) = (null, false, null);
+        (Problem, Status) = (false, null);
+        Forget();
         (_door, _atDoor, _missedWhy, _deaths) = (default, default, null, 0);
         _missed.Clear();
         _shut.Clear();

@@ -295,11 +295,11 @@ public sealed class DevelopBehavior(Func<BrainContext, Spot?>? home = null, Func
             // Чему не учит никто (пустышки в описаниях, скиллы только по событиям) — не в счёт
             skills = skills.Where(s => teachers.Any(t => t.Skills.Contains(s.Id))).ToList();
         }
-        SkillStep? Next(IReadOnlyList<Settings.SkillLimit> limits, IReadOnlyCollection<int>? taught = null)
-            => NextSkill(taught is null ? skills : skills.Where(s => taught.Contains(s.Id)).ToList(), limits, w, c.SkillNeed, Refused, keepMoney, !here);
+        SkillStep? Next(IReadOnlyList<Settings.SkillLimit> limits, IReadOnlyCollection<int>? taught = null, int road = 0)
+            => NextSkill(taught is null ? skills : skills.Where(s => taught.Contains(s.Id)).ToList(), limits, w, c.SkillNeed, Refused, keepMoney + road, !here);
         if (_errand.Active)
             return AtTeacher();
-        var step = Next(settings.SkillLimits);
+        var step = Next(settings.SkillLimits, road: _errand.RoadMoney);
         _saving = null;
         if (step is null)
         {
@@ -321,6 +321,8 @@ public sealed class DevelopBehavior(Func<BrainContext, Spot?>? home = null, Func
         }
         if (step.Saving is { } saving)
         {
+            if (_errand.RoadMoney > 0)
+                saving += " — в прошлый раз деньги ушли по дороге, беру с запасом";
             _saving = saving;
             SkillNote = SkillWait(saving);
             c.Say($"develop-saving-{step.Goal.Id}-{step.Level}", $"Скиллы: {saving}", LogLevel.Info, 3600);
@@ -343,7 +345,6 @@ public sealed class DevelopBehavior(Func<BrainContext, Spot?>? home = null, Func
                 SkillNote = new DevelopNote(char.ToUpper(doing[0]) + doing.Substring(1), DevelopNoteKind.Doing);
             if (_errand.Result is { } result)
             {
-                _errand.Forget();
                 Finished(result, _errand.Problem);
             }
             return busy;
@@ -354,6 +355,7 @@ public sealed class DevelopBehavior(Func<BrainContext, Spot?>? home = null, Func
     private bool Finished(string how, bool problem = false)
     {
         _schedule.Done();
+        _errand.Forget();
         (_last, _lastProblem, _learnedAny, _saving) = (how, problem, false, null);
         return false;
     }

@@ -598,6 +598,87 @@ public sealed class LearnErrandTests
         Assert.Contains("ищу другого учителя", Log);
     }
 
+    // Сервер не даёт скилл, на остальные не хватает: один поход, на новых уровнях за тем же не ходим
+    [Fact]
+    public void RefusedAndSaving_OneTripPerStep()
+    {
+        _needs.Clear();
+        _needs[(Roar, 1)] = new(1, 10, 100, 0);
+        _needs[(Armor, 1)] = new(1, 10, 99_000_000, 0);
+        _refuse.Add(Roar);
+        for (var level = 25; level < 30; level++)
+        {
+            _world.Level = level;
+            Tick(200);
+        }
+        Assert.Equal(1, Trips);
+        Assert.Contains("учитель отказал", Note!.Text);
+        _world.Level = 30;
+        Tick(200);
+        Assert.Equal(2, Trips);
+    }
+
+    // Час фарма впритык: в городе уходит (банки) столько, сколько на фарме приходит. Не ходит по кругу; накопил с запасом — выучил,
+    // запас игрока цел
+    [Fact]
+    public void MoneyGoesInTown_NoCircles_ThenLearns()
+    {
+        _mode = BotMode.FarmMobs;
+        _settings.Target.ReturnToCenter = false;
+        _settings.Develop.KeepMoney = 500;
+        _needs.Clear();
+        _needs[(Roar, 1)] = new(1, 10, 100, 0);
+        _world.Money = 600;
+        var inTown = false;
+        void Farm(int ticks)
+        {
+            for (var i = 0; i < ticks; i++)
+            {
+                Tick();
+                if (inTown == (inTown = _world.Position.X > 200))
+                    continue;
+                _world.Money += inTown ? -10 : 10;
+            }
+        }
+        Farm(7200);
+        Assert.Equal((1, 0), (Trips, Learned.Length));
+        Assert.Contains("деньги ушли по дороге", Note!.Text);
+        _world.Money = 619;
+        Farm(100);
+        Assert.Equal(1, Trips);
+        _world.Money = 620;
+        Farm(100);
+        Assert.Equal((2, 1), (Trips, Learned.Length));
+        Assert.True(_world.Money >= 500);
+    }
+
+    // И с запасом не хватило — до следующей ступени больше не ходим
+    [Fact]
+    public void TwoEmptyTrips_CloseStep()
+    {
+        _mode = BotMode.FarmMobs;
+        _settings.Target.ReturnToCenter = false;
+        for (var i = 0; i < 2000; i++)
+        {
+            _world.Money = _world.Position.X > 200 ? 0 : Trips == 0 ? 1_000 : 1_000_000;
+            Tick();
+        }
+        Assert.Equal(LearnErrand.MaxEmpty, Trips);
+        Assert.Empty(Learned);
+        Assert.EndsWith("следующая учёба на 30-м уровне", Note!.Text);
+        Assert.Single(_alerts);
+    }
+
+    // Учитель молчит и во второй раз — тоже до следующей ступени
+    [Fact]
+    public void SilentTwice_CloseStep()
+    {
+        _silent = true;
+        Tick((int)(LearnErrand.SilentLimit + LearnErrand.SilentLimit + LearnErrand.SilentPause + LearnErrand.SilentPause).TotalSeconds * 2 + 600);
+        Assert.Equal(LearnErrand.MaxEmpty, Trips);
+        Assert.Contains("так и не ответил; следующая учёба на 30-м", Note!.Text);
+    }
+
     // Прервали посреди разговора с мастером телепортации (группа или снятая галочка) — его окно закрыто, бот свободен
     [Theory]
     [InlineData(true)]
@@ -621,6 +702,29 @@ public sealed class LearnErrandTests
         Tick(20);
         Assert.False(_world.NpcDialogOpen);
         Assert.Null(Brain.Busy);
+    }
+
+    // Стоим у двери по 4 с в каждом походе — это не «не пускает»
+    [Fact]
+    public void DoorTime_NotSummedAcrossTrips()
+    {
+        OnlyInHeaven();
+        for (var trip = 1; trip <= 8; trip++)
+        {
+            _needs[(High, trip)] = new(20, 10, 100, 9707) { Status = 0 };
+            _world.Level = 20 + trip * 5;
+            _world.Map = new MapInfo(1, "world", "Мир");
+            _world.Position = new Position(0, 0, 0);
+            for (var i = 0; i < 40 && _world.Position.X < 45; i++)
+                Tick();
+            Tick(8);
+            _world.Map = new MapInfo(121, "a21", "Земли небожителей");
+            if (trip == 1)
+                Show(AngelTid, 700);
+            Tick(80);
+        }
+        Assert.Equal(8, Learned.Length);
+        Assert.DoesNotContain("не пускает", Log);
     }
 
     // Есть только учитель чужой ветви — не идём
