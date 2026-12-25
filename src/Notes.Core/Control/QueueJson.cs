@@ -101,9 +101,10 @@ public sealed record QueueFacts(QuestQueue Queue, QuestChains? Chains, int? Clas
     /// Сделанное для страницы — тем же правилом, что у бота: из списка сданных, кроме тех, что считаются по журналу (дневные,
     /// повторяемые), плюс сделанное ботом по журналу; списка сданных нет — только сделанное по журналу.
     /// </summary>
+    /// <param name="nick">Чьё: в очереди группы сделанное у каждого своё.</param>
     /// <param name="byJournal">Задание считается по журналу (<see cref="QuestQueue.ByJournal"/>; лучше с запоминанием по номеру).</param>
-    public static ISet<int> DoneOf(IReadOnlyList<QuestDone>? listed, QuestQueue queue, Func<int, bool> byJournal)
-        => (listed ?? []).Where(d => !d.Failed && !byJournal(d.Id)).Select(d => d.Id).Concat(queue.DoneOnceIds).ToHashSet();
+    public static ISet<int> DoneOf(IReadOnlyList<QuestDone>? listed, QuestQueue queue, string nick, Func<int, bool> byJournal)
+        => (listed ?? []).Where(d => !d.Failed && !byJournal(d.Id)).Select(d => d.Id).Concat(queue.AskedDone(nick)).ToHashSet();
 }
 
 /// <summary>Клетка участника: вид (как у <see cref="QueueJson.Member"/>), коротко, цвет и полная причина.</summary>

@@ -260,7 +260,7 @@ public sealed class SellBehaviorTests
         _world.Quests = why is "journal-unread" or "read-taken" or "read-none" ? null : why == "taken" ? taken : [];
         _guide = new QuestGuide(GuidePoints.Empty)
         {
-            Prepared = [jade], Queue = own, GroupQueue = _ => group,
+            Prepared = [jade], Queue = _ => own, GroupQueue = _ => group,
             Journal = () => why == "read-taken" ? taken : why == "read-none" ? [] : null,
         };
         var stone = Item(0, jade.Stones.First(), "Белая яшма", "Предметы ДК");

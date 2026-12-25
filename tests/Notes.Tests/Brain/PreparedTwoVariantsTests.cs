@@ -89,7 +89,7 @@ public class PreparedTwoVariantsTests
                 new ClassSkills(), _settings, NullLogger.Instance, random: new Random(1),
                 quests: new QuestGuide(new GuidePoints(new Dictionary<int, List<Position>> { [GiverTid] = [new Position(80, 0, 0)], [TraderTid] = [new Position(60, 0, 0)], [FarTid] = [new Position(-300, 0, 0)] }))
                 {
-                    Card = Card, Queue = _queue, Prepared = [Jade], CanMake = true,
+                    Card = Card, Queue = _ => _queue, Prepared = [Jade], CanMake = true,
                     Makers = (_, _) => [new ServiceNpc(MakerTid, "Алхимик", new Position(40, 0, 0))],
                 }, land: FakeLand.Flat(), alert: _alerts.Add, vendors: _ => [vendor]);
             _brain.StopRequested += reason => _stopped ??= reason;

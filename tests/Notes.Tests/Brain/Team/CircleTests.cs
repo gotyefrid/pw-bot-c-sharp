@@ -179,7 +179,7 @@ public class CircleTests
             quests: new QuestGuide(new GuidePoints(Places.ToDictionary(p => p.Key, p => new[] { p.Value, p.Key == Host ? _secondHost : null }
                 .OfType<float>().Select(x => new Position(x, 0, 0)).ToList())))
             {
-                Chains = () => new QuestChains([]), Card = Card, Queue = _queue, GroupQueue = _ => _queue, Prepared = [Geo], ItemName = t => t == 47435 ? "Амулет" : t == 47443 ? "Идол" : null,
+                Chains = () => new QuestChains([]), Card = Card, Queue = _ => _queue, GroupQueue = _ => _queue, Prepared = [Geo], ItemName = t => t == 47435 ? "Амулет" : t == 47443 ? "Идол" : null,
             }, groups: _groups, team: _team, land: FakeLand.Flat(), alert: _alerts.Add, vendors: _vendors);
         hero.Brain.StopRequested += reason => hero.Stopped ??= reason;
     }

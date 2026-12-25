@@ -369,7 +369,11 @@ public sealed class CharacterTab : ObservableObject, IDisposable
             if (!SetProperty(ref _nick, value))
                 return;
             if (value is not null)
+            {
                 _wanted = value;
+                // Пока вкладка стояла, очередь могло доделать другое окно
+                QuestQueues.Shared.Refresh(_profile.Id, value);
+            }
             ReportGroup();
             OnPropertyChanged(nameof(TabTitle));
             RefreshGroupBadge();
@@ -955,12 +959,14 @@ public sealed class CharacterTab : ObservableObject, IDisposable
         if (IsRunning || IsStopping || _connection is null)
             return _connection is null ? "клиент не подключён" : null;
 
+        if (CharacterNick is { Length: > 0 } nick)
+            QuestQueues.Shared.Refresh(_profile.Id, nick);
+
         // Смерть на фарме — в Telegram: её замечает статистика мозга, поэтому уведомление стоит перед книгой статистики
         var stats = new DeathNotifier(Stats.Book, () => _config.App.ChatNotify, () => Nick, () => DeathNotifier.Revives(Settings), Notify,
             time => _killer?.KillerAt(time));
         var result = _connection.StartBot(Settings.Mode, Settings, routeStart ?? Route.StartIndex, transport, stats, _spots,
             _config.DrainMark(), Alarm, time => _killer?.PlayerKilledAt(time) == true, QuestOrders,
-            CharacterNick is { Length: > 0 } nick ? QuestQueues.Shared.OfCharacter(_profile.Id, nick) : null,
             OwnQueue(_profile.Id));
         switch (result.Status)
         {

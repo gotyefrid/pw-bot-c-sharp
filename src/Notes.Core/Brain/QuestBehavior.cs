@@ -43,18 +43,10 @@ public sealed record QuestGuide(GuidePoints Points, IReadOnlyDictionary<int, Que
     public IReadOnlyList<QuestHint> Hints { get; init; } = [];
 
     /// <summary>
-    /// Очередь игрока (<see cref="QuestQueue"/>): бот-одиночка делает только её (пустая — сразу встать). null — очереди нет.
+    /// Своя очередь персонажа по нику (<see cref="QuestQueues.OfCharacter"/>): бот-одиночка делает только её (пустая — сразу встать). По нику:
+    /// в клиент под работающим ботом вошёл другой персонаж — строки прежнего не трогаем. null — очереди нет.
     /// </summary>
-    public QuestQueue? Queue { get; init; }
-
-    /// <summary>
-    /// Своя очередь по нику (<see cref="QuestQueues.OfCharacter"/>): в клиент под работающим ботом вошёл другой персонаж — бот делает его очередь, а
-    /// не закрывает строки прежнего. null — всегда <see cref="Queue"/>.
-    /// </summary>
-    public Func<string, QuestQueue>? OwnQueue { get; init; }
-
-    /// <summary>Очередь без группы у персонажа <paramref name="nick"/>; ник не прочитан — та, с которой запущен бот.</summary>
-    public QuestQueue? QueueOf(string nick) => nick.Length > 0 && OwnQueue is { } own ? own(nick) : Queue;
+    public Func<string, QuestQueue>? Queue { get; init; }
 
     /// <summary>Очередь группы по её ключу (<see cref="QuestQueues.OfGroup"/>): в группе действует она, а не своя. null — у группы очереди нет.</summary>
     public Func<string, QuestQueue>? GroupQueue { get; init; }
@@ -78,9 +70,12 @@ public sealed record QuestGuide(GuidePoints Points, IReadOnlyDictionary<int, Que
     /// <summary>То же, что <see cref="Kept"/>, с числом: сколько каждого держать в сумке (сумма по заданиям; камни подготовленных — все).</summary>
     public IReadOnlyDictionary<uint, int> Needed(WorldState w, string group, IReadOnlyCollection<uint> listed)
     {
+        // Чья очередь, не знаем — бережём всё
+        if (Queue is not null && w.Host.Name.Length == 0)
+            return listed.Distinct().ToDictionary(tid => tid, _ => int.MaxValue);
         var needed = new Dictionary<uint, int>();
         var asked = Prepared.Where(q => q.Stones.Any(listed.Contains)).ToList();
-        var states = new[] { QueueOf(w.Host.Name), group.Length > 0 ? GroupQueue?.Invoke(group) : null }.OfType<QuestQueue>().Distinct().Select(q => q.State).Where(s => s.Rows.Count > 0).ToList();
+        var states = new[] { Queue?.Invoke(w.Host.Name), group.Length > 0 ? GroupQueue?.Invoke(group) : null }.OfType<QuestQueue>().Distinct().Select(q => q.State).Where(s => s.Rows.Count > 0).ToList();
         if (listed.Count == 0 || asked.Count == 0 && states.Count == 0)
             return needed;
         var ids = states.SelectMany(s => s.Rows).Select(r => r.Id).ToHashSet();
@@ -232,6 +227,8 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     private (int? Money, int Rewards) _dealBefore;
     // Просили повторяемое, которое отдаёт монеты или вещи и засчитывается само (AskOnce), — второй раз не просим
     private bool _dealOnce;
+    // Беру повторяемое за плату: просьба записана до отправки; в журнале не появилось — не взято, запись снимаем
+    private bool _dealPaid;
     // Не дали (NPC не дал, в зоне не выдали, не дойти до зоны) — больше не просить в этот запуск (из очереди — повтор застрявшей строки)
     private readonly Dictionary<int, Hold> _refused = [];
     // Задания, которые можно взять (проверка игры): до сделки или смены журнала
@@ -444,6 +441,17 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         Status = null;
         c.RoomWanted = 0;
         c.Executor.Control.Requests.Quests = true;
+        if (_guide.Queue is not null)
+        {
+            // Чья очередь, не знаем (вход в мир) — в этот ход её не трогаем
+            if (c.World.Host.Name.Length == 0)
+            {
+                Status = "задания: читаю ник";
+                return InMiddle is not null;
+            }
+            if (LeftGroup(c))
+                return true;
+        }
         // Начатый разговор за камнями — до конца, потом следующий шаг
         if (_stones.Continue(c))
         {
@@ -1434,6 +1442,8 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     // Пока моба бьёт бой, ход у него, а не у заданий: срок на моба смотрим и здесь. Цель снимет бой — его больше не просят
     public void Observe(BrainContext c, IBehavior? acted)
     {
+        if (GroupKey(c) is { Length: > 0 } group)
+            _groupWas = (c.World.Host.Name, group);
         if (acted != this && _mobWid != 0 && c.Fight.Orders.Of(this)?.Wid == _mobWid)
             Overdue(c);
         if (acted != this || !_teamTicked)
@@ -2273,14 +2283,23 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
                 return true;
             }
             _dealBefore = (c.World.Host.Money, RewardsHave(c, _dealTask));
+            // Записываем до просьбы: окно закроют сразу после неё — второй раз не заплатим
+            var (nick, paidKey) = (c.World.Host.Name, DeferKey(_dealTask, accept: true));
+            var once = _dealAccept && _queueRun is not null && ChainOf(_dealTask) is null;
+            _dealOnce = once && AskOnce(_dealTask);
+            _dealPaid = once && !_dealOnce && Card(paidKey)?.CanRedo == true && (Costs(paidKey) || Costs(_dealTask));
+            if (_dealOnce || _dealPaid)
+                _queueRun!.Queue.MarkAsked(nick, paidKey, done: false);
             var sent = c.Send(_dealAccept ? new NpcAcceptTaskAction(_dealTask) : new NpcReturnTaskAction(_dealTask, RewardChoice(c, quests)));
             // Вызов не удался — мог и дойти: тоже считаем просьбой
-            _dealOnce = _dealAccept && _queueRun is not null && ChainOf(_dealTask) is null && AskOnce(_dealTask) && sent is SubmitStatus.Sent or SubmitStatus.Failed;
-            if (_dealOnce)
+            if (sent is not (SubmitStatus.Sent or SubmitStatus.Failed))
             {
-                _queueRun!.Queue.MarkAsked(c.World.Host.Name, DeferKey(_dealTask, accept: true), done: false);
-                _journalItems[DeferKey(_dealTask, accept: true)] = ItemsHave(c, _dealTask);
+                if (_dealOnce || _dealPaid)
+                    _queueRun!.Queue.MarkAsked(nick, paidKey, done: null);
+                (_dealOnce, _dealPaid) = (false, false);
             }
+            if (_dealOnce)
+                _journalItems[paidKey] = ItemsHave(c, _dealTask);
             (_stage, _stageAt) = (Stage.Deal, c.Now);
             return true;
         }
@@ -2296,6 +2315,10 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         if (!done && c.Now - _stageAt < DealWait)
             return true;
 
+        // В журнале не появилось — не взято и не заплачено: просим ещё, как обычно
+        if (!done && _dealPaid)
+            _queueRun?.Queue.MarkAsked(c.World.Host.Name, key, done: null);
+
         if (done)
         {
             c.Log.Info(instant ? $"Задание {_dealTask} выполнено сразу при взятии"
@@ -2305,7 +2328,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             // Мелькнёт в журнале и пропадёт, пока идёт разговор, — QueueTick увидит, что оно там было
             if (_dealAccept && has && chain is null && (_dealOnce || ByJournal(key, c.World.QuestsDone is null)))
                 (_journalSeen[key], _journalPart[key]) = (null, _dealTask);
-            else if (_dealOnce)
+            else if (_dealOnce || _dealPaid)
                 _queueRun?.Queue.MarkAsked(c.World.Host.Name, key, done: true);
             if (instant || !_dealAccept)
                 HandedIn(quests, key, c.Now);
@@ -2325,7 +2348,6 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         else if (_dealOnce)
         {
             // Не видно, прошло ли, — строка «застряла» (QueueTick), ещё раз не просим
-            _queueRun?.Queue.MarkAsked(c.World.Host.Name, key, done: false);
             (_tries, _offers, _plan) = (0, null, null);
         }
         else if (++_tries >= DealTries)

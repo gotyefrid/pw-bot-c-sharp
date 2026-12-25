@@ -328,7 +328,7 @@ internal static class QuestPageState
         var current = ui.Running ? ui.Report?.Current : null;
         var journal = world.Quests ?? [];
         var chains = conn.Chains();
-        var facts = new QueueFacts(queue, chains, world.Host.Class, world.Host.Level, QueueFacts.DoneOf(world.QuestsDone, queue, conn.ByJournal),
+        var facts = new QueueFacts(queue, chains, world.Host.Class, world.Host.Level, QueueFacts.DoneOf(world.QuestsDone, queue, world.Host.Name, conn.ByJournal),
             journal.Select(q => q.Id).ToHashSet(), (world.AvailableQuests ?? []).Select(q => q.Id).ToHashSet(),
             Card, id => Card(id) is { } c ? conn.Where(c).Elsewhere : null, ui.Rules.Skips, ui.Running, DateTime.UtcNow,
             current is null ? null : current.Quest.ParentId != 0 ? current.Quest.ParentId : current.Quest.Id,
@@ -430,7 +430,7 @@ internal static class QuestPageState
         var cards = new Dictionary<int, QuestCard?>();
         QuestCard? Card(int id) => cards.TryGetValue(id, out var card) ? card : cards[id] = c.QuestCard(id);
         var chains = c.Chains();
-        return (new QueueFacts(queue, chains, w.Host.Class, w.Host.Level, QueueFacts.DoneOf(w.QuestsDone, queue, c.ByJournal),
+        return (new QueueFacts(queue, chains, w.Host.Class, w.Host.Level, QueueFacts.DoneOf(w.QuestsDone, queue, w.Host.Name, c.ByJournal),
             journal.Select(q => q.Id).ToHashSet(), (w.AvailableQuests ?? []).Select(q => q.Id).ToHashSet(), Card,
             id => Card(id) is { } card ? c.Where(card).Elsewhere : null, m.Rules.Skips, false, now, null,
             id => journal.FirstOrDefault(q => q.Id == id) is { } q ? GoalProgress(QueueJson.CurrentPart(journal, id) ?? q, w, lookup) : null)

@@ -61,7 +61,7 @@ public sealed class QuestDungeonTests
     {
         var brain = BotModes.Create(BotMode.LevelUp, new ActionRunner(new GameControl(_actions, driver: new FakeDriver(_actions, _world)), NullLogger.Instance),
             new ClassSkills(), _settings, NullLogger.Instance, random: new Random(1),
-            quests: new QuestGuide(Closed) { Card = withCards ? _ => new QuestCard(Field) { ByNpc = true } : null, Queue = queue }, land: FakeLand.Flat());
+            quests: new QuestGuide(Closed) { Card = withCards ? _ => new QuestCard(Field) { ByNpc = true } : null, Queue = _ => queue }, land: FakeLand.Flat());
         brain.StopRequested += reason => _stopped = reason;
         return brain;
     }

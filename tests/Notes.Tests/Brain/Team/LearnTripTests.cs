@@ -98,7 +98,7 @@ public class LearnTripTests
         var brain = BotModes.Create(_mode, new ActionRunner(new GameControl(actions, driver: driver), NullLogger.Instance), new ClassSkills(), settings,
             new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(log)).For("мозг"), random: new Random(1), alert: _alerts.Add,
             quests: new QuestGuide(new GuidePoints(new() { [(int)Moth] = [new Position(50, 0, 0)], [(int)Elder] = [new Position(-30, 0, 0)] }))
-                { Card = id => id == 1204 ? new QuestCard(Kill(0)) : null, Queue = _queues is null ? null : new QuestQueue(), GroupQueue = _queues is null ? null : _queues.OfGroup },
+                { Card = id => id == 1204 ? new QuestCard(Kill(0)) : null, Queue = _queues is null ? null : _ => new QuestQueue(), GroupQueue = _queues is null ? null : _queues.OfGroup },
             land: FakeLand.Flat(), skillNeed: (s, l) => l == 1 ? new SkillNeed(1, 10, 100, 0) : null,
             skillsOfClass: k => [new TeachSkill(k * 10 + 1, $"Первый {k}"), new TeachSkill(k * 10 + 2, $"Второй {k}")],
             teachers: _ => _teachers, masters: _ => nick == "Альфа" ? _masters : [], groups: _groups, team: _team, mapWay: _maps is null ? null : new MapWay(_maps));

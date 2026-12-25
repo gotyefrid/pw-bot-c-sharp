@@ -28,6 +28,28 @@ public abstract class SavedQueue
     [JsonConverter(typeof(PicksConverter))]
     public List<QuestPick> Picks { get; set; } = [];
 
+    /// <summary>Что уже просили или сделали, а игра не помнит (<see cref="QuestQueueState.Asked"/>): без этого после перезапуска бот заплатил бы второй раз.</summary>
+    [JsonConverter(typeof(AskedConverter))]
+    public List<QuestAsked> Asked { get; set; } = [];
+
+    /// <summary>Очередь целиком — копией.</summary>
+    [JsonIgnore]
+    public QuestQueueState Saved
+    {
+        get => new([.. Queue], 0) { Picks = [.. Picks], Asked = [.. Asked] };
+        set => (Queue, Picks, Asked) = ([.. value.Rows], [.. value.Picks], [.. value.Asked]);
+    }
+
+    private sealed class AskedConverter : JsonConverter<List<QuestAsked>>
+    {
+        public override bool CanWrite => false;
+
+        public override void WriteJson(JsonWriter writer, List<QuestAsked>? value, JsonSerializer serializer) => throw new NotSupportedException();
+
+        public override List<QuestAsked> ReadJson(JsonReader reader, Type objectType, List<QuestAsked>? existingValue, bool hasExistingValue, JsonSerializer serializer)
+            => Tolerant.Read<QuestAsked>(reader, asked => asked is { Nick.Length: > 0, Id: > 0 });
+    }
+
     // Негодная запись — мимо: строка просто снова ждёт выбора
     private sealed class PicksConverter : JsonConverter<List<QuestPick>>
     {
@@ -66,7 +88,7 @@ public sealed class GroupData
 {
     public List<GroupInfo> Groups { get; set; } = [];
 
-    /// <summary>Очереди персонажей (пустых в файле нет).</summary>
+    /// <summary>Очереди персонажей (без строк — только если есть неясное, <see cref="SavedQueue.Asked"/>).</summary>
     [JsonConverter(typeof(CharactersConverter))]
     public List<CharacterQueue> Characters { get; set; } = [];
 
@@ -151,7 +173,7 @@ public sealed class GroupInfo : SavedQueue
     public GroupInfo Copy() => new()
     {
         Id = Id, Uid = Uid, Server = Server, Members = [.. Members], WaitMinutes = WaitMinutes, KeepLeader = KeepLeader, GatherRadius = GatherRadius,
-        ReviveWaitSeconds = ReviveWaitSeconds, Scope = Scope, AutoGather = AutoGather, Queue = [.. Queue], Picks = [.. Picks],
+        ReviveWaitSeconds = ReviveWaitSeconds, Scope = Scope, AutoGather = AutoGather, Saved = Saved,
     };
 }
 
@@ -211,16 +233,32 @@ public sealed class GroupFile(string folder)
     {
         var data = JsonFile.Load(Path, text => JsonConvert.DeserializeObject<GroupData>(text) ?? new GroupData(), () => new GroupData(), out problem);
         // Битая запись (нет ников, меньше двух) группой не считается
-        data.Groups = data.Groups.Where(g => g is { Members.Count: >= 2 } && g.Id > 0 && g.Members.All(m => !string.IsNullOrWhiteSpace(m))).ToList();
+        data.Groups = (data.Groups ?? []).Where(g => g is { Members.Count: >= 2 } && g.Id > 0 && g.Members.All(m => !string.IsNullOrWhiteSpace(m))).ToList();
         return data;
     }
 
     /// <summary>Сохранить; не вышло — причина (окно пишет её в лог и работает дальше).</summary>
     public string? TrySave(IReadOnlyList<GroupInfo> groups, IReadOnlyList<CharacterQueue> characters)
     {
+        for (var left = SaveTries - 1; ; left--)
+        {
+            if (Write(groups, characters) is not { } problem)
+                return null;
+            if (left == 0)
+                return problem;
+            Thread.Sleep(SavePause);
+        }
+    }
+
+    // Файл на миг держит антивирус или копирование — пробуем ещё; дольше не ждём: пишет и поток окна
+    private const int SaveTries = 3;
+    private static readonly TimeSpan SavePause = TimeSpan.FromMilliseconds(50);
+
+    private string? Write(IReadOnlyList<GroupInfo> groups, IReadOnlyList<CharacterQueue> characters)
+    {
         try
         {
-            JsonFile.Save(Path, JsonConvert.SerializeObject(new GroupData { Groups = groups.ToList(), Characters = characters.Where(c => c.Queue.Count > 0).ToList() }, Formatting.Indented));
+            JsonFile.Save(Path, JsonConvert.SerializeObject(new GroupData { Groups = groups.ToList(), Characters = characters.Where(c => c.Queue.Count > 0 || c.Asked.Count > 0).ToList() }, Formatting.Indented));
             return null;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)

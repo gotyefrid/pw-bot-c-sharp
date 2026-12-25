@@ -68,7 +68,7 @@ public class QuestGoodsTests
         world.AddSkill(hero.Settings.Combat.AttackSkillId);
         hero.Guide = new QuestGuide(new GuidePoints(new Dictionary<int, List<Position>> { [Elder] = [new Position(150, 0, 0)] }))
         {
-            Card = id => _cards.TryGetValue(id, out var card) ? card : null, Queue = _queue, GroupQueue = _ => _queue, Chains = () => new QuestChains(_links),
+            Card = id => _cards.TryGetValue(id, out var card) ? card : null, Queue = _ => _queue, GroupQueue = _ => _queue, Chains = () => new QuestChains(_links),
             Journal = () => world.Quests, ItemName = tid => tid == Water ? "Чистая вода" : null,
         };
         _heroes.Add(hero);

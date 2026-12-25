@@ -77,7 +77,7 @@ public class QuestChoiceTests
             var points = new Dictionary<int, List<Position>> { [(int)Master] = [new Position(3, 0, 0)], [(int)Guard] = [new Position(0, 0, 200)], [(int)Wolf] = [new Position(150, 0, 0)] };
             _brain = BotModes.Create(BotMode.LevelUp, new ActionRunner(new GameControl(_actions, requests: new WorldRequests(), driver: new FakeDriver(_actions, _world)), NullLogger.Instance),
                 new ClassSkills(), _settings, new Logger { MinLevel = LogLevel.Debug }.AddSink(new ListSink(_log)).For("мозг"), random: new Random(1),
-                quests: new QuestGuide(new GuidePoints(points)) { Card = Card, Queue = _queue, Chains = _chains is null ? null : () => _chains }, land: FakeLand.Flat(), alert: _alerts.Add);
+                quests: new QuestGuide(new GuidePoints(points)) { Card = Card, Queue = _ => _queue, Chains = _chains is null ? null : () => _chains }, land: FakeLand.Flat(), alert: _alerts.Add);
             _brain.StopRequested += reason => _stopped ??= reason;
             return _brain;
         }

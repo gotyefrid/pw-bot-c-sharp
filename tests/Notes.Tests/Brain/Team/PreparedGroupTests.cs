@@ -189,7 +189,7 @@ public class PreparedGroupTests
             new ClassSkills(), settings, new Logger().AddSink(new ListSink(hero.Log)).For("мозг"), random: new Random(1),
             quests: new QuestGuide(new GuidePoints(Places.ToDictionary(p => p.Key, p => new[] { p.Value }.Concat(p.Key == GiverTid ? _moreGivers : []).Select(x => new Position(x, 0, 0)).ToList())))
             {
-                Chains = () => hero.Unread ? null : new QuestChains([]), Card = Card, Queue = new QuestQueue(), GroupQueue = _ => _queue, Prepared = [Jade], CanMake = true,
+                Chains = () => hero.Unread ? null : new QuestChains([]), Card = Card, Queue = _ => new QuestQueue(), GroupQueue = _ => _queue, Prepared = [Jade], CanMake = true,
                 Makers = (_, _) => [new ServiceNpc(MakerTid, "Алхимик", new Position(Places[MakerTid], 0, 0))],
             }, groups: _groups, team: _team, land: FakeLand.Flat(), alert: _alerts.Add, vendors: _ => [vendor], masters: _ => _masters);
         hero.Brain.StopRequested += reason => hero.Stopped ??= reason;

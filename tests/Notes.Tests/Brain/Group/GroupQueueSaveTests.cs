@@ -358,7 +358,7 @@ public class GroupQueueSaveTests : IDisposable
     public void Many_edits_together_are_saved_once()
     {
         var rows = new List<int>();
-        var queue = new QuestQueue(null, (_, now, picks) => { rows.Add(now.Count); return (now, picks); });
+        var queue = new QuestQueue(null, (_, now) => { rows.Add(now.Rows.Count); return now; });
 
         queue.Together(() => { Add(queue, 1); Add(queue, 2); });
         queue.Together(() => { });

@@ -148,10 +148,49 @@ public class QueueJsonTests
     public void Repeatable_in_done_list_is_not_done_on_page()
     {
         _cards[64250] = new QuestCard(new QuestInfo(64250, "Рудокоп", 0, QuestGoals.Talk, 100, [], []) { GiverNpc = 100 }) { CanRedo = true, RecordsDone = true };
-        var done = QueueFacts.DoneOf([new QuestDone(64250, false), new QuestDone(1, false), new QuestDone(2, true)], _queue,
+        var done = QueueFacts.DoneOf([new QuestDone(64250, false), new QuestDone(1, false), new QuestDone(2, true)], _queue, "Альфа",
             id => QuestQueue.ByJournal(_cards.TryGetValue(id, out var c) ? c : null));
 
         Assert.Equal([1], done);
+    }
+
+    // Окно перезапустили, бот не запускали: страница показывает сохранённые строки, порядок и выбор; сделанное — у каждого своё
+    [Fact]
+    public void Restored_queue_is_shown_before_start()
+    {
+        const string nick = "Альфа";
+        var folder = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "notes-page-queue-" + Guid.NewGuid().ToString("N"));
+        QuestQueue Launch()
+        {
+            var queues = new QuestQueues();
+            queues.Keep(new Notes.Core.Brain.Group.GroupBook(new Notes.Core.Settings.GroupFile(folder)));
+            return queues.OfCharacter("comeback146", nick);
+        }
+        try
+        {
+            var before = Launch();
+            before.Add(10, false, r => [r.Id], i => $"{i}");
+            before.Add(2, true, r => [r.Id], i => $"{i}");
+            before.Move(2, 10, r => [r.Id], i => $"{i}");
+            var pick = new QuestPick(nick, 2, 3) { Options = [3, 4] };
+            before.Choose(pick, i => $"{i}");
+            before.MarkAsked(nick, 2, done: true);
+            before.MarkAsked("Бета", 3, done: true);
+
+            var queue = Launch();
+            var done = QueueFacts.DoneOf([new QuestDone(1, false)], queue, nick, _ => false);
+            var facts = new QueueFacts(queue, _chains, null, 20, done, _taken, _offered, id => _cards.TryGetValue(id, out var c) ? c : null,
+                _ => null, _ => false, false, Now) { Nick = nick };
+            var rows = QueueJson.Build(facts, [2])["rows"]!;
+
+            Assert.Equal([2, 10], rows.Select(r => (int)r["id"]!));
+            Assert.Equal([pick], queue.State.Picks);
+            Assert.Equal(["done", "done", "act", "next"], rows[0]!["links"]!.Select(l => (string?)l["s"]));
+        }
+        finally
+        {
+            System.IO.Directory.Delete(folder, recursive: true);
+        }
     }
 
     // Взятое — ход цели; бот делает — ход цели вместо «делаю»

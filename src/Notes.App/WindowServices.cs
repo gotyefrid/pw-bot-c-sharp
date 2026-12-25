@@ -34,5 +34,10 @@ public sealed class WindowServices : IDisposable
 
     public TelegramSender Telegram { get; } = new();
 
-    public void Dispose() => Telegram.Dispose();
+    public void Dispose()
+    {
+        // Боты уже стоят: последняя правка очереди, не записавшаяся из-за занятого файла
+        QuestQueues.Shared.Flush();
+        Telegram.Dispose();
+    }
 }

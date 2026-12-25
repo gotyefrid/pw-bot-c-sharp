@@ -143,7 +143,7 @@ public class PreparedTreeTests
             new ClassSkills(), settings, NullLogger.Instance, random: new Random(1),
             quests: new QuestGuide(GuidePoints.Empty)
             {
-                Card = _reader.ReadQuestCard, Queue = queue, Prepared = PreparedQuests.Embedded.For("comeback146"),
+                Card = _reader.ReadQuestCard, Queue = _ => queue, Prepared = PreparedQuests.Embedded.For("comeback146"),
             }, land: FakeLand.Flat());
         string? stopped = null;
         brain.StopRequested += reason => stopped ??= reason;

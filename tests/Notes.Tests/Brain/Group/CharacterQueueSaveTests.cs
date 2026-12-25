@@ -219,16 +219,140 @@ public class CharacterQueueSaveTests : IDisposable
         Assert.True(File.Exists(FilePath + ".bad"));
     }
 
-    // В клиент под работающим ботом вошёл другой персонаж — его очередь, а не прежнего; ник не прочитан — прежняя
-    [Fact]
-    public void Bot_takes_the_queue_of_the_character_in_game()
+    // Что просили и чем кончилось — со строками, у своей очереди и у группы; «Повторить» забывает неясное, строк нет — забыто сделанное
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Asked_survives_restart(bool group)
+    {
+        QuestQueue Open()
+        {
+            var queues = Launch().Queues;
+            return group ? queues.OfGroup("1") : queues.OfCharacter(Server, Nick);
+        }
+        if (group)
+            Launch().Book.Create(Server, [Nick, "Бета"]);
+        var queue = Open();
+        Add(queue, 10, 20, 30);
+        queue.MarkAsked(Nick, 10, done: false);
+        queue.MarkAsked(Nick, 20, done: true);
+        queue.MarkAsked("Бета", 30, done: false);
+        queue.MarkAsked("Бета", 30, done: null);
+
+        var again = Open();
+        Assert.Equal((false, true, null, null), (again.Asked(Nick, 10), again.Asked(Nick, 20), again.Asked("Бета", 20), again.Asked("Бета", 30)));
+
+        again.MarkStuck(10, "не видно", DateTime.UtcNow, forever: true);
+        again.Retry(10, Links, Title);
+        Assert.Null(Open().Asked(Nick, 10));
+        Assert.True(Open().Asked(Nick, 20));
+
+        // Неясное переживает и «убрать строку»: второй раз платим только по «Повторить»
+        again.MarkAsked(Nick, 10, done: false);
+        foreach (var id in new[] { 10, 20, 30 })
+            again.Remove(id, Links, Title);
+        Assert.Equal([new QuestAsked(Nick, 10, false)], Open().State.Asked);
+        again.Clear();
+        Assert.Empty(Open().State.Asked);
+    }
+
+    // Последняя правка не записалась (файл занят), окно закрыли — дописывает при закрытии
+    [Theory]
+    [InlineData("clear")]
+    [InlineData("complete")]
+    public void Last_failed_edit_is_written_on_close(string how)
     {
         var queues = Launch().Queues;
-        var mine = queues.OfCharacter(Server, Nick);
-        var guide = new QuestGuide(Notes.Core.GameFiles.GuidePoints.Empty) { Queue = mine, OwnQueue = nick => queues.OfCharacter(Server, nick) };
+        var queue = queues.OfCharacter(Server, Nick);
+        Add(queue, 10);
+        using (Busy())
+        {
+            if (how == "clear")
+                queue.Clear();
+            else
+                queue.Complete(new QuestQueueRow(10, false));
+        }
+        Assert.Equal([10], Ids(Own()));
 
-        Assert.Same(mine, guide.QueueOf(Nick));
-        Assert.Same(mine, guide.QueueOf(""));
-        Assert.Same(queues.OfCharacter(Server, "Бета"), guide.QueueOf("Бета"));
+        queues.Flush();
+
+        Assert.Empty(Own().State.Rows);
     }
+
+    // Файл держали миг — правка ушла сама
+    [Fact]
+    public async System.Threading.Tasks.Task Save_is_tried_again_when_the_file_is_busy_for_a_moment()
+    {
+        var (book, queues) = Launch();
+        var queue = queues.OfCharacter(Server, Nick);
+        Add(queue, 10);
+        var failed = 0;
+        book.SaveFailed += _ => failed++;
+        var busy = Busy();
+        var free = System.Threading.Tasks.Task.Run(() =>
+        {
+            System.Threading.Thread.Sleep(20);
+            busy.Dispose();
+        });
+
+        Add(queue, 11);
+        await free;
+
+        Assert.Equal(0, failed);
+        Assert.Equal([10, 11], Ids(Own()));
+    }
+
+    // Другое окно доделало очередь, пока вкладка стояла; у нас есть незаписанное — «Старт» берёт чужое и дописывает своё. Очередь группы — тоже
+    [Fact]
+    public void Refresh_takes_other_window_edits_and_keeps_unsaved_ones()
+    {
+        Launch().Book.Create(Server, [Nick, "Бета"]);
+        Add(Own(), 10, 11);
+        var first = Launch().Queues;
+        var queue = first.OfCharacter(Server, Nick);
+        Assert.Equal([10, 11], Ids(queue));
+        var second = Launch().Queues;
+        second.OfCharacter(Server, Nick).Complete(new QuestQueueRow(10, false));
+        Add(second.OfGroup("1"), 50);
+        using (Busy())
+            Add(queue, 12);
+
+        first.Refresh(Server, Nick);
+
+        Assert.Equal([11, 12], Ids(queue));
+        Assert.Equal([11, 12], Ids(Own()));
+        Assert.Equal([50], Ids(first.OfGroup("1")));
+
+        second.OfCharacter(Server, Nick).Clear();
+        first.Refresh(Server, Nick);
+        Assert.Equal([12], Ids(queue));
+    }
+
+    // Файл на миг не читается при запуске — строки не теряются
+    [Fact]
+    public void Unreadable_file_at_launch_keeps_rows()
+    {
+        Add(Own(), 10);
+        QuestQueue queue;
+        using (new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.None))
+            queue = Own();
+        Add(queue, 11);
+
+        Assert.Equal([10, 11], Ids(Own()));
+    }
+
+    [Fact]
+    public void Null_groups_do_not_stop_the_launch()
+    {
+        Directory.CreateDirectory(_folder);
+        File.WriteAllText(FilePath, "{ \"Groups\": null, \"Characters\": [ { \"Server\": \"comeback146\", \"Nick\": \"Альфа\", \"Queue\": [ { \"Id\": 10 } ], \"Asked\": [ 7, { \"Nick\": \"Альфа\", \"Id\": 10 }, { \"Id\": 5 } ] } ] }");
+
+        var queue = Own();
+
+        Assert.Equal([10], Ids(queue));
+        Assert.Equal([new QuestAsked(Nick, 10, false)], queue.State.Asked);
+    }
+
+    // Файл занят другой программой: прочитать можно, записать — нет
+    private FileStream Busy() => new(FilePath, FileMode.Open, FileAccess.Read, FileShare.Read);
 }

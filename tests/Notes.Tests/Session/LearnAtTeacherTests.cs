@@ -62,7 +62,7 @@ public class LearnAtTeacherTests
             {
                 client.Place(client.Connection.Guide.Everywhere(Teacher).First(m => m.Map == GameMaps.WorldId).Points[0]);
                 client.Connection.Start();
-                Assert.Equal(StartStatus.Started, client.Connection.StartBot(BotMode.LevelUp, settings, 0, CallTransport.Thread, queue: new QuestQueue()).Status);
+                Assert.Equal(StartStatus.Started, client.Connection.StartBot(BotMode.LevelUp, settings, 0, CallTransport.Thread, queue: _ => new QuestQueue()).Status);
             }
 
             var clock = Stopwatch.StartNew();

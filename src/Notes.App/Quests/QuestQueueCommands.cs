@@ -120,7 +120,7 @@ internal static class QuestQueueCommands
             var name = member ?? nick;
             if (members.FirstOrDefault(m => string.Equals(m.Nick, name, StringComparison.OrdinalIgnoreCase)) is not { Conn: { } c, World: { } w })
                 throw new ControlException($"{name}: клиент не подключён или журнал заданий ещё не прочитан");
-            var have = QueueFacts.DoneOf(w.QuestsDone, queue, c.ByJournal).Concat(w.Quests!.Select(q => q.Id)).ToHashSet();
+            var have = QueueFacts.DoneOf(w.QuestsDone, queue, w.Host.Name, c.ByJournal).Concat(w.Quests!.Select(q => q.Id)).ToHashSet();
             // Круг обменов: выбирают награду
             if (queue.State.Rows.Select(r => ready.FirstOrDefault(q => q.Has(r.Id))?.Chain?.RewardPick(w.Host.Name, w.Host.Level, queue.State.Picks, c.QuestCard))
                     .FirstOrDefault(p => p?.Options.Contains(id) == true) is { } reward)

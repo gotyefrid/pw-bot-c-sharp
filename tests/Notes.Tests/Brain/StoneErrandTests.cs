@@ -89,7 +89,7 @@ public class StoneErrandTests
                 quests: new QuestGuide(new GuidePoints(new Dictionary<int, List<Position>> { [(int)Elder] = [new Position(150, 0, 0)] }))
                 {
                     Card = id => id == Quest ? Card : id == Quest41 ? Card41 : null,
-                    Queue = _queue,
+                    Queue = _ => _queue,
                     Prepared = [Jade],
                     Makers = (_, service) => service == 5396 ? [new ServiceNpc(MakerTid, "Алхимик", new Position(25, 0, 0))] : [],
                     CanMake = true,
@@ -318,7 +318,7 @@ public class StoneErrandTests
         _brain = BotModes.Create(BotMode.LevelUp,
             new ActionRunner(new GameControl(_actions, requests: new WorldRequests(), driver: new FakeDriver(_actions, _world)), NullLogger.Instance),
             new ClassSkills(), _settings, NullLogger.Instance, random: new Random(1),
-            quests: new QuestGuide(GuidePoints.Empty) { Card = id => id == Quest ? Card : null, Queue = _queue, Prepared = [Jade] },
+            quests: new QuestGuide(GuidePoints.Empty) { Card = id => id == Quest ? Card : null, Queue = _ => _queue, Prepared = [Jade] },
             land: FakeLand.Flat(), vendors: _ => _vendors);
         _brain.StopRequested += reason => _stopped ??= reason;
         Ticks(20);

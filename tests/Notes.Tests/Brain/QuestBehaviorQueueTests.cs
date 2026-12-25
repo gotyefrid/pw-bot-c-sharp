@@ -25,7 +25,9 @@ public class QuestBehaviorQueueTests
     private readonly BotSettings _settings = new();
     private readonly Dictionary<int, QuestCard> _cards = [];
     private readonly Dictionary<int, List<Position>> _points = [];
-    private readonly QuestQueue _queue = new();
+    private QuestQueue _queue = new();
+    // Очередь по нику; null — у всех одна
+    private Func<string, QuestQueue>? _own;
     private readonly QuestOrders _orders = new();
     private readonly List<string> _alerts = [];
     private QuestChains? _chains;
@@ -62,7 +64,7 @@ public class QuestBehaviorQueueTests
                 quests: new QuestGuide(new GuidePoints(_points))
                 {
                     Card = id => _cards.TryGetValue(id, out var card) ? card : null,
-                    Queue = _queue,
+                    Queue = _own ?? (_ => _queue),
                     Orders = _orders,
                     Chains = _chains is null ? null : () => _chains,
                     Prepared = _prepared,
@@ -593,6 +595,163 @@ public class QuestBehaviorQueueTests
 
         Assert.Equal(1, Trips);
         Assert.Null(_queue.Stuck[77].Until);
+    }
+
+    // Окно перезапустили: из очереди остаётся только сохранённое
+    private void Restart()
+    {
+        _brain = null;
+        _queue = new QuestQueue(_queue.State);
+    }
+
+    // Окно закрыли сразу после просьбы или когда уже «не видно» — платим один раз, дальше только по «Повторить»
+    [Theory]
+    [InlineData(0)]
+    [InlineData(10)]
+    public void Paid_instant_quest_is_not_asked_again_after_restart(int seconds)
+    {
+        AddTrip();
+        AskTrip();
+        for (var i = 0; i < seconds; i++)
+            Tick(1);
+        Restart();
+        for (var i = 0; i < 40; i++)
+            Tick(1);
+
+        Assert.Equal(1, Trips);
+        Assert.Null(_queue.Stuck[77].Until);
+
+        _queue.Retry(77, QuestQueue.LinksOf(null, null, new HashSet<int>()), i => i.ToString());
+        for (var i = 0; i < 40; i++)
+            Tick(1);
+        Assert.Equal(2, Trips);
+    }
+
+    [Fact]
+    public void Ask_is_saved_before_it_is_sent()
+    {
+        int? sent = null;
+        _queue = new QuestQueue(null, (_, now) =>
+        {
+            if (now.Asked.Count > 0)
+                sent ??= Trips;
+            return now;
+        });
+        AddTrip();
+        AskTrip();
+
+        Assert.Equal(0, sent);
+    }
+
+    // Взято за плату (повторяемое, обычная сдача у NPC)
+    private QuestInfo AddPaid()
+    {
+        var q = Talk(80, Elder, canRedo: true);
+        _cards[80] = _cards[80] with { NeedMoney = 5000 };
+        _world.Money = 100000;
+        _world.QuestsDone = [];
+        AddNpc(0x801000FD, Elder, "Старейшина", 2);
+        Add(80);
+        return q;
+    }
+
+    private int Taken => _actions.Calls.Count(c => c == "accept-task 80");
+
+    // Взяли за плату, окно закрыли, задание пропало (провалено или сдано руками) — второй раз не платим
+    [Fact]
+    public void Paid_quest_gone_while_window_was_closed_is_not_taken_again()
+    {
+        var q = AddPaid();
+        for (var i = 0; i < 20 && Taken == 0; i++)
+            Tick();
+        _world.Quests = [q];
+        Tick();
+        Restart();
+        _world.Quests = [];
+        for (var i = 0; i < 40; i++)
+            Tick(1);
+
+        Assert.Equal(1, Taken);
+        Assert.Contains("засчиталось ли", _queue.Stuck[80].Why);
+    }
+
+    // NPC не дал — не заплачено: просим ещё, как обычное, и «не видно» не пишем
+    [Fact]
+    public void Paid_quest_not_given_is_asked_three_times()
+    {
+        AddPaid();
+        for (var i = 0; i < 40; i++)
+            Tick(1);
+
+        Assert.Equal(3, Taken);
+        Assert.Null(_queue.Asked(_world.Name, 80));
+    }
+
+    // Сдано — неясного не остаётся: поставили снова — берёт снова
+    [Fact]
+    public void Paid_quest_done_leaves_no_unclear_mark()
+    {
+        var q = AddPaid();
+        for (var i = 0; i < 20 && Taken == 0; i++)
+            Tick();
+        _world.Quests = [q];
+        for (var i = 0; i < 20 && !_actions.Calls.Any(c => c.StartsWith("return-task 80")); i++)
+            Tick();
+        _world.Quests = [];
+        for (var i = 0; i < 10; i++)
+            Tick(1);
+
+        Assert.Empty(_queue.State.Rows);
+        Assert.Empty(_queue.State.Asked);
+    }
+
+    // Повторяемое звено сделано, строка ещё идёт: после перезапуска — следующее звено, а не это заново
+    [Fact]
+    public void Repeatable_link_is_not_done_again_after_restart()
+    {
+        _chains = new QuestChains([new QuestLink(70, 71, [], 0, []), new QuestLink(71, 0, [], 0, [])]);
+        var first = Talk(70, Elder, canRedo: true);
+        Talk(71, Guard);
+        Add(71, chain: true);
+        _world.QuestsDone = [];
+        _world.Quests = [first];
+        Tick();
+        _world.Quests = [];
+        Tick();
+        Tick(31);
+        Restart();
+        Tick();
+        Tick();
+
+        Assert.True(_queue.Asked(_world.Name, 70));
+        Assert.Contains("(0,0; 200,0; h 0,0)", Drive);
+    }
+
+    // В клиент под работающим ботом вошёл другой персонаж, ник не сразу прочитан: строки прежнего не закрываются его сданными
+    [Fact]
+    public void Blank_name_leaves_queues_alone()
+    {
+        Talk(50, Elder);
+        Talk(60, Guard);
+        Add(50);
+        var other = new QuestQueue(QuestQueueState.Empty with { Rows = [new QuestQueueRow(60, false)] });
+        _own = n => n == "Бета" ? other : _queue;
+        _world.AvailableQuests = [_cards[60].Quest];
+        _world.QuestsDone = [new QuestDone(50, false)];
+        _world.Name = "Бета";
+        Tick();
+        Tick();
+        _world.Name = "";
+        for (var i = 0; i < 4; i++)
+            Tick();
+        Assert.Single(_queue.State.Rows);
+        Assert.Single(other.State.Rows);
+        Assert.Null(_stopped);
+
+        _world.Name = "Бета";
+        Tick();
+        Tick();
+        Assert.Contains("(0,0; 200,0; h 0,0)", Drive);
     }
 
     // Не повторяемое с тем же видом цели — по-прежнему: игра больше не даёт — сделано, даёт — просим до трёх раз

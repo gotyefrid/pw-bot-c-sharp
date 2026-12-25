@@ -73,7 +73,7 @@ public partial class QuestBehaviorTeamTests
     private QuestCategory? _category = new(103, "Основные");
     // Очередь группы (true — у ботов есть очереди, в группе действует очередь группы) и что ушло в Telegram
     private bool _queued;
-    private readonly QuestQueues _queues = new();
+    private readonly QuestQueues _queues = new(), _own = new();
     private readonly List<string> _alerts = [];
     // Чьи боты не ходят (вылетел, перезаходит)
     private readonly HashSet<string> _paused = [];
@@ -117,7 +117,7 @@ public partial class QuestBehaviorTeamTests
             Card = id => _cardOf is not null ? _cardOf(id) : id == 1204 ? new QuestCard(KillMoths() with { GiverNpc = _queued ? Elder : 0 }) { Teamwork = _personal ? false : true, NeedPeriod = _cultivation, Category = _category }
                 : id == Prologue().Id ? new QuestCard(Prologue()) : null,
             Chains = _chainsOf.TryGetValue(nick, out var own) ? own : _chains is null ? null : () => _chains,
-            Queue = _queued ? new QuestQueue() : null,
+            Queue = _queued ? _own.Of : null,
             GroupQueue = _queued ? _queues.OfGroup : null,
             Mines = _mines is null ? null : () => _mines,
         };
@@ -164,6 +164,52 @@ public partial class QuestBehaviorTeamTests
         Assert.True(alpha.Selected(MothA));
         Assert.DoesNotContain(alpha.Log, e => e.Message.StartsWith("Группа 1: шаг"));
         Assert.Null(_team.Current("1"));
+    }
+
+    // Вывели из группы или распустили её при работающих ботах: на свою старую очередь бот сам не переходит — встаёт, строки целы;
+    // новый «Старт» — уже своя
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Left_group_stops_instead_of_own_queue(bool disbanded)
+    {
+        _queued = _wholeGroup = true;
+        Group(["Альфа", "Бета"]);
+        _queues.OfGroup("1").Add(1204, false, r => [r.Id], i => $"{i}");
+        var own = _own.Of("Альфа");
+        own.Add(1203, false, r => [r.Id], i => $"{i}");
+        _cardOf = id => id == 1203 ? new QuestCard(Prologue()) : id == 1204 ? new QuestCard(KillMoths()) : null;
+        var alpha = Add("Альфа", 0x100, Spot);
+        var beta = Add("Бета", 0x200, Spot);
+        string? stopped = null, betaStopped = null;
+        alpha.Brain.StopRequested += reason => stopped ??= reason;
+        beta.Brain.StopRequested += reason => betaStopped ??= reason;
+        Round();
+        Round();
+        Assert.Null(stopped);
+
+        if (disbanded)
+            _groups.SetGroups([]);
+        else
+            Group(["Бета", "Гамма"]);
+        alpha.Actions.Calls.Clear();
+        Round();
+        Round();
+
+        Assert.StartsWith("Альфа больше не в группе 1", stopped);
+        Assert.Contains("«Старт»", stopped);
+        Assert.Equal(disbanded, betaStopped?.StartsWith("Бета больше не в группе 1") == true);
+        Assert.DoesNotContain(alpha.Actions.Calls, c => c.StartsWith("drive") || c.StartsWith("npc-hello"));
+        Assert.Equal([1203], own.State.Rows.Select(r => r.Id));
+
+        _members.Clear();
+        var again = Add("Альфа", 0x100, Spot, quest: false);
+        stopped = null;
+        again.Brain.StopRequested += reason => stopped ??= reason;
+        Round();
+        Round();
+        Assert.Null(stopped);
+        Assert.Contains(again.Actions.Calls, c => c.StartsWith("drive") || c.StartsWith("npc-hello"));
     }
 
     // Группа с разными уровнями: сильный моб — от младшего из тех, кому ресурс нужен; кому не нужен (помогает) — не в счёт
