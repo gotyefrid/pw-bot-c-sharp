@@ -37,7 +37,8 @@ public sealed record QueueFacts(QuestQueue Queue, QuestChains? Chains, int? Clas
 
     /// <summary>Что персонажу выбирать в строке (<see cref="QuestChoices.Of"/>).</summary>
     public IReadOnlyList<QuestPick> Picks(QuestQueueRow row)
-        => Prepared?.Invoke(row.Id) is not null || ChainsReading ? []
+        => Circle?.Invoke(row.Id) is { } circle ? circle.Chain.RewardPick(Nick, Level, Queue.State.Picks, Card) is { } reward ? [reward] : []
+            : Prepared?.Invoke(row.Id) is not null || ChainsReading ? []
             : QuestChoices.Of(Nick, row, Chains, Class, Level, new HashSet<int>(Done.Concat(Taken)), Queue.State.Picks, Card);
 
     /// <summary>Название предмета (tid) — для «отдать» и «получите» на кнопках выбора; null — не знаем.</summary>
@@ -86,6 +87,9 @@ public sealed record QueueFacts(QuestQueue Queue, QuestChains? Chains, int? Clas
 
     /// <summary>Звенья строк подготовленных квестов (<see cref="Brain.Quests.PreparedQuests.Links"/>); null — все строки обычные.</summary>
     public Func<int, IReadOnlyList<int>?>? Prepared { get; init; }
+
+    /// <summary>Строка — круг обменов (<see cref="CircleJson"/>), где в нём персонаж; null — обычная.</summary>
+    public Func<int, CircleView?>? Circle { get; init; }
 
     /// <summary>Камни подготовленного квеста по номеру строки (<see cref="Brain.Quests.StoneSupply.Text"/>); null — не нужны или не знаем.</summary>
     public Func<int, string?>? Stones { get; init; }
@@ -144,6 +148,8 @@ public static class QueueJson
     /// </summary>
     public static QueueCell Status(QueueFacts f, QuestQueueRow row, IReadOnlyDictionary<int, uint>? refused = null, int groupLink = 0)
     {
+        if (f.Circle?.Invoke(row.Id) is { } circle)
+            return CircleJson.Cell(f, row, circle, refused);
         if (Helps(f, row, refused) is { } helps)
             return helps;
         var path = PathOf(f, row);
@@ -216,7 +222,7 @@ public static class QueueJson
     /// </summary>
     public static IReadOnlyList<bool> Holders(IReadOnlyList<QueueCell?> cells)
     {
-        static int Stage(QueueCell c) => c.Text.StartsWith("готово") ? 2 : c.Text.StartsWith("взято") ? 1 : 0;
+        static int Stage(QueueCell c) => c.Text.StartsWith("готово") || c.Text == CircleJson.AtFinal ? 2 : c.Text.StartsWith("взято") ? 1 : 0;
         var active = cells.Where(c => c is { Kind: "queued" }).Select(c => Stage(c!)).DefaultIfEmpty(0).Max();
         return cells.Select(c => c is { Kind: "wait" or "stuck" } || c is { Kind: "queued" } q && Stage(q) < active).ToList();
     }
@@ -252,6 +258,8 @@ public static class QueueJson
     /// </summary>
     public static (int Index, int Count)? LinkIndex(QueueFacts f, QuestQueueRow row)
     {
+        if (f.Circle?.Invoke(row.Id) is not null)
+            return null;
         // Варианты подготовленного квеста — не звенья цепочки: никто не отстал
         if (f.Prepared?.Invoke(row.Id) is not null)
             return Helps(f, row, null) is null && CurrentLink(f, row) != 0 ? (0, 1) : null;
@@ -309,6 +317,8 @@ public static class QueueJson
 
     private static JObject Row(QueueFacts f, QuestQueueRow row, int index, bool open)
     {
+        if (f.Circle?.Invoke(row.Id) is { } circle)
+            return CircleJson.Row(f, row, circle, open);
         var path = PathOf(f, row);
         var links = LinksOf(f, row);
         // Обрыв цепочки: звено в другой локации или в «не брать» (кроме самого задания строки и взятого)
@@ -374,9 +384,10 @@ public static class QueueJson
         => new(f.Picks(row).Select(p => new JObject
         {
             ["nick"] = p.Nick,
-            ["name"] = p.Part ? Name(f, p.Quest) : null,
+            ["name"] = p.Reward ? "Награда за круг" : p.Part ? Name(f, p.Quest) : null,
             // Варианты «одно из» — в порядке окна NPC, ветки — по уровню
-            ["options"] = new JArray((p.Part ? p.Options : QuestLevels.Sort(p.Options, id => f.Levels(id), id => Name(f, id))).Select(id => new JObject
+            ["options"] = new JArray((p.Part ? p.Options : QuestLevels.Sort(p.Options, id => f.Levels(id), id => Name(f, id))).Select(id => p.Reward
+                ? new JObject { ["id"] = id, ["name"] = f.ItemName?.Invoke((uint)id) ?? $"предмет {id}", ["picked"] = id == p.Id } : new JObject
             {
                 ["id"] = id, ["name"] = Name(f, id), ["lv"] = f.Levels(id).Label, ["where"] = f.Elsewhere(id), ["inside"] = f.Inside?.Invoke(id),
                 ["picked"] = id == p.Id, ["info"] = f.Card(id) is { } card ? $"цель: {QuestGoals.Text(card.Quest.Goal)}" : null,

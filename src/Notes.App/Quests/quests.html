@@ -1228,7 +1228,7 @@
       if (place) title.appendChild(place);
       body.appendChild(title);
       if (r.partOf) body.appendChild(el("div", "qsub", "часть квеста «" + r.partOf + "»"));
-      const what = r.chain ? "вся цепочка, " + r.n + "-й из " + r.of : "только этот квест";
+      const what = r.circle ? null : r.chain ? "вся цепочка, " + r.n + "-й из " + r.of : "только этот квест";
       const why = r.why === "делаю" || crew && !(r.state === "wait" || r.state === "stuck") ? null : r.why;
       body.appendChild(el("div", "qsub" + (r.state === "stuck" || r.state === "wait" ? " warn" : ""), [why, what].filter(Boolean).join(" · ")));
       (r.picks || []).forEach(p => body.appendChild(pickRow(p, crew)));

@@ -334,7 +334,7 @@ internal static class QuestPageState
             current is null ? null : current.Quest.ParentId != 0 ? current.Quest.ParentId : current.Quest.Id,
             id => journal.FirstOrDefault(q => q.Id == id) is { } q ? GoalProgress(QueueJson.CurrentPart(journal, id) ?? q, world, lookup) : null)
             { Nick = world.Host.Name, Current = id => QueueJson.CurrentPart(journal, id), Inside = id => Card(id) is { } c ? conn.Where(c).Inside : null,
-                Prepared = PreparedQuests.Links(conn.Prepared, journal, world.Host.Level), Stones = Stones(conn, world),
+                Prepared = PreparedQuests.Links(conn.Prepared, journal, world.Host.Level, world.QuestItems), Stones = Stones(conn, world), Circle = Circle(conn, world, lookup, ui.Running),
                 ChainsReading = conn.ChainsKnown && chains is null, ItemName = lookup.Name };
         var view = QueueJson.Build(facts, open);
         var (available, taken) = QueueJson.Outside(facts, world.AvailableQuests ?? [], world.Quests ?? [], mates);
@@ -360,8 +360,15 @@ internal static class QuestPageState
 
     // Камни подготовленного квеста строки: сколько монет и ячеек уйдёт
     private static Func<int, string?> Stones(ClientConnection conn, WorldState w)
-        => id => conn.Prepared.FirstOrDefault(q => q.VariantOf(id) is not null) is { } quest
+        => id => conn.Prepared.FirstOrDefault(q => q.Has(id)) is { Chain: null } quest
             ? StoneSupply.Text(quest, PreparedQuests.Todo(quest, w.Quests, w.Host.Level), w, conn.CanMake) : null;
+
+    // Круг обменов: где персонаж по сумке заданий; кому нести — место ближе к нему
+    private static Func<int, CircleView?> Circle(ClientConnection conn, WorldState w, AgentLookup lookup, bool running)
+        => id => conn.Prepared.FirstOrDefault(q => q.Has(id)) is { Chain: { } chain } quest
+            ? new CircleView(quest, chain.At(w.QuestItems, w.Quests, w.Host.Level), q => conn.QuestCard(q)?.Quest.GiverNpc is { } npc and not 0
+                ? lookup.Name(npc) + (conn.Guide.Nearest((int)npc, w.Host.Position) is { } at && MapCoords.From(at) is var map ? $" ({map.X:0}, {map.Y:0})" : "") : null, running)
+            : null;
 
     // Колонки участников во «Очереди» (статусы считаются раз в CrewEvery на группу, между ними — прошлые): ответ страницы раз в секунду
     // не тяжелеет, бот не нагружается
@@ -433,8 +440,9 @@ internal static class QuestPageState
             Inside = id => Card(id) is { } card ? c.Where(card).Inside : null,
             Failed = (w.QuestsDone ?? []).Where(d => d.Failed).Select(d => d.Id).ToHashSet(),
             Status = w.Host.Status,
-            Prepared = PreparedQuests.Links(c.Prepared, journal, w.Host.Level),
+            Prepared = PreparedQuests.Links(c.Prepared, journal, w.Host.Level, w.QuestItems),
             Stones = Stones(c, w),
+            Circle = Circle(c, w, lookup, m.Running),
             ChainsReading = c.ChainsKnown && chains is null,
             ItemName = lookup.Name,
         }, journal, w.AvailableQuests ?? []);
