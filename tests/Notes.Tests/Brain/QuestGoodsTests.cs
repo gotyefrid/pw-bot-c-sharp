@@ -32,6 +32,7 @@ public class QuestGoodsTests
     private readonly GroupBoard _groups = new();
     private readonly List<Hero> _heroes = [];
     private readonly List<string> _alerts = [];
+    private readonly List<QuestLink> _links = [];
     private readonly List<Vendor> _vendors = [new(VendorTid, "Мастер", new Position(60, 0, 0),
     [
         Good(0, Trough, 2100), Good(1, Water, 53), Good(2, Book, 10_500), Good(3, Fame, 100) with { NeedsMore = true }, Good(4, 9002, null),
@@ -47,6 +48,8 @@ public class QuestGoodsTests
         public string? Stopped { get; set; }
         /// <summary>Что делает сервер с покупкой: отдать вещи, взять деньги.</summary>
         public (bool Give, bool Charge) Buying { get; set; } = (true, true);
+        /// <summary>Во сколько раз сервер берёт больше расчёта.</summary>
+        public double Markup { get; set; } = 1;
         public int Seen { get; set; }
         public List<string> Buys => Actions.Calls.Where(c => c.StartsWith("buy")).ToList();
         public void Put(uint tid, int count) => World.Bag.Add(new InventoryItem(World.Bag.Count, tid, 0, count, null, null));
@@ -65,8 +68,8 @@ public class QuestGoodsTests
         world.AddSkill(hero.Settings.Combat.AttackSkillId);
         hero.Guide = new QuestGuide(new GuidePoints(new Dictionary<int, List<Position>> { [Elder] = [new Position(150, 0, 0)] }))
         {
-            Card = id => _cards.TryGetValue(id, out var card) ? card : null, Queue = _queue, GroupQueue = _ => _queue, Chains = () => new QuestChains([]),
-            Journal = () => world.Quests,
+            Card = id => _cards.TryGetValue(id, out var card) ? card : null, Queue = _queue, GroupQueue = _ => _queue, Chains = () => new QuestChains(_links),
+            Journal = () => world.Quests, ItemName = tid => tid == Water ? "Чистая вода" : null,
         };
         _heroes.Add(hero);
         Start(hero);
@@ -120,8 +123,10 @@ public class QuestGoodsTests
                     if (h.Buying.Give)
                         h.Put(uint.Parse(x[0]), int.Parse(x[2]));
                     if (h.Buying.Charge)
-                        h.World.Money -= _vendors[0].Goods.First(g => g.Tid == uint.Parse(x[0])).Cost * int.Parse(x[2]);
+                        h.World.Money -= (int)(_vendors[0].Goods.First(g => g.Tid == uint.Parse(x[0])).Cost!.Value * h.Markup) * int.Parse(x[2]);
                 }
+            else if (call[0] == "use")
+                h.World.Consume(int.Parse(call[1]));
         }
     }
 
@@ -205,18 +210,265 @@ public class QuestGoodsTests
         Assert.Contains("нет места в сумке", h.Stopped);
     }
 
-    // Торговца нет на месте, другого нет — строка ждёт с причиной
+    // Торговца нет на месте, другого нет — строка ждёт с причиной, бот не встаёт и через паузу идёт снова: вернулся — покупает
     [Fact]
-    public void Vendor_absent_waits_with_reason()
+    public void Absent_vendor_is_tried_again()
     {
         var h = Add();
-        h.World.Npcs.RemoveAll(n => n.Tid == VendorTid);
+        var vendor = h.World.Npcs.Single(n => n.Tid == VendorTid);
+        h.World.Npcs.Remove(vendor);
         h.World.Quests = [Gather((Trough, 1))];
 
-        Run(40);
-
+        Run(80);
         Assert.Empty(h.Buys);
-        Assert.Contains("торговца с нужным предметом нет на месте", h.Stopped);
+        Assert.Null(h.Stopped);
+        Assert.Contains("торговца нет на месте или к нему не дойти", _queue.Stuck[Collect].Why);
+
+        h.World.Npcs.Add(vendor);
+        Run(800, () => GoesToElder(h));
+        Assert.Single(h.Buys);
+        Assert.True(GoesToElder(h));
+    }
+
+    // Торговца так и нет — после третьего раза стоп с причиной; новый «Старт» пробует снова
+    [Fact]
+    public void Vendor_never_came_stops_and_start_tries_again()
+    {
+        var h = Add();
+        var vendor = h.World.Npcs.Single(n => n.Tid == VendorTid);
+        h.World.Npcs.Remove(vendor);
+        h.World.Quests = [Gather((Trough, 1))];
+
+        Run(1600, () => h.Stopped is not null);
+        Assert.Contains("торговца нет на месте", h.Stopped);
+        Assert.Contains("нажмите «Старт»", h.Stopped);
+
+        h.World.Npcs.Add(vendor);
+        _queue.Started();
+        Start(h);
+        Run(60, () => h.Buys.Count > 0);
+        Assert.Single(h.Buys);
+    }
+
+    // Нужную заданию банку не пьём, если есть другая или лишняя такая же
+    [Theory]
+    [InlineData(5, 3, "use 1")]
+    [InlineData(6, 0, "use 0")]
+    public void Drinks_spare_not_needed(int water, int other, string call)
+    {
+        var h = Thirsty(hp: 100);
+        h.World.Quests = [Gather((Water, 5), (Book, 1))];
+        h.World.AddPotion(0, Water, water, hp: 100, mp: 100);
+        if (other > 0)
+            h.World.AddPotion(1, 777, other, hp: 300);
+
+        Run(10, () => h.Actions.Calls.Count > 0);
+
+        Assert.Equal(call, h.Actions.Calls.First());
+    }
+
+    // Другой банки HP нет — пьём и нужную, но заново не покупаем, пока других нет: иначе «выпил — купил» по кругу
+    [Fact]
+    public void Drinks_last_needed_but_does_not_buy_in_circle()
+    {
+        var h = Thirsty(hp: 100);
+        h.World.Quests = [Gather((Water, 5))];
+        h.World.AddPotion(0, Water, 5, hp: 100);
+
+        Run(10, () => h.Actions.Calls.Contains("use 0"));
+        Assert.Contains("use 0", h.Actions.Calls);
+        Server(h);
+        h.World.Hp = 500;
+        Run(8);
+        Assert.Empty(h.Buys);
+        Assert.Contains("«Чистая вода» пришлось выпить", _queue.Notes[Collect]);
+
+        h.World.AddPotion(7, 777, 3, hp: 300);
+        Run(60, () => h.Buys.Count > 0);
+        Assert.Equal([$"buy {Water}@1x1"], h.Buys);
+    }
+
+    // Нужную банку MP не пьём вовсе
+    [Fact]
+    public void Needed_mana_potion_is_not_drunk()
+    {
+        var h = Thirsty(hp: 500);
+        h.World.Mp = 10;
+        h.World.Quests = [Gather((Water, 5), (Book, 1))];
+        h.World.AddPotion(0, Water, 5, mp: 100);
+
+        Run(20);
+
+        Assert.DoesNotContain("use 0", h.Actions.Calls);
+    }
+
+    private Hero Thirsty(int hp)
+    {
+        var h = Add();
+        h.World.Hp = hp;
+        (h.Settings.Potions.HpPercent, h.Settings.Potions.MpPercent) = (50, 50);
+        (h.Settings.Potions.KeepHp, h.Settings.Potions.KeepMp) = (0, 0);
+        Start(h);
+        return h;
+    }
+
+    // Нужное заданию пету не скармливаем: другой корм или лишнее; только нужное — голоден
+    [Theory]
+    [InlineData(5, 0, null)]
+    [InlineData(5, 2, "use 1")]
+    [InlineData(6, 0, "use 0")]
+    public void Feeds_pet_only_spare(int water, int other, string? call)
+    {
+        var h = Add();
+        (h.Settings.Pet.Enabled, h.Settings.Pet.Feed, h.Settings.Pet.Food) = (true, true, "Чистая вода");
+        Start(h);
+        h.World.SetPet(1, hunger: 1);
+        h.World.Quests = [Gather((Water, 5), (Book, 1))];
+        h.World.AddFood(0, Water, water, loyalty: 10, "Чистая вода");
+        if (other > 0)
+            h.World.AddFood(1, 9757, other, loyalty: 20, "Зеленая трава");
+
+        Run(20);
+
+        Assert.Equal(call, h.Actions.Calls.FirstOrDefault(c => c.StartsWith("use")));
+    }
+
+    // «Держать в сумке» — сверх нужного заданию
+    [Fact]
+    public void Kept_potions_do_not_count_as_stock()
+    {
+        var w = new FakeWorld { Level = 40 };
+        w.AddPotion(0, Water, 5, hp: 100);
+        w.AddPotion(1, 777, 2, hp: 300);
+        Assert.Equal(7, PotionStockBehavior.Have(w.Snapshot(), PotionKind.Hp));
+        Assert.Equal(3, PotionStockBehavior.Have(w.Snapshot(), PotionKind.Hp, new Dictionary<uint, int> { [Water] = 4 }));
+        Assert.Equal(2, PotionStockBehavior.Have(w.Snapshot(), PotionKind.Hp, new Dictionary<uint, int> { [Water] = 9 }));
+    }
+
+    // Нескольких недешёвых — сначала один: сервер взял как по расчёту — остальные разом
+    [Fact]
+    public void First_one_shows_price_then_rest()
+    {
+        var h = Add();
+        h.World.Quests = [Gather((Trough, 4))];
+
+        Run(120, () => GoesToElder(h));
+
+        Assert.Equal([$"buy {Trough}@0x1", $"buy {Trough}@0x3"], h.Buys);
+        Assert.True(GoesToElder(h));
+    }
+
+    // Сервер взял больше расчёта, и всё нужное по такой цене — от 10 000: больше не платим, причина в строке
+    [Fact]
+    public void Real_price_over_limit_stops_buying()
+    {
+        var h = Add();
+        h.Markup = 1.25;
+        h.World.Quests = [Gather((Trough, 4))];
+
+        Run(120);
+
+        Assert.Equal([$"buy {Trough}@0x1"], h.Buys);
+        Assert.Contains("за 7 875 монет (сервер берёт за штуку 2 625)", _queue.Stuck[Collect].Why);
+    }
+
+    // Запас «Оставлять денег» — от настоящей цены
+    [Fact]
+    public void Reserve_counts_real_price()
+    {
+        var h = Add(money: 8900);
+        h.Markup = 4000 / 2100.0 + 0.0001;
+        h.Settings.Develop.KeepMoney = 1000;
+        Start(h);
+        h.World.Quests = [Gather((Trough, 2))];
+        _queue.Add(999, false, r => [r.Id], id => $"{id}");
+        _queue.MarkStuck(999, "тест", h.World.Snapshot().Time);
+
+        Run(60);
+
+        Assert.Single(h.Buys);
+        Assert.Contains("нужно 4 000 монет сверх запаса 1 000", _queue.Notes[Collect]);
+    }
+
+    // Очередь встала из-за дорогого: в итоге — причина и «нажмите «Старт»», а не «бот продолжит»; в группе — так же
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Stop_text_tells_to_press_start(bool group)
+    {
+        var h = Add();
+        var q = Gather((Book, 1));
+        h.World.Quests = [q];
+        if (group)
+            Add("Бета").World.Quests = [q];
+
+        Run(1600, () => h.Stopped is not null);
+
+        Assert.Contains($"нужно купить предмет {Book} за 10 500 монет", h.Stopped);
+        Assert.Contains("купите сами и нажмите «Старт»", h.Stopped);
+        Assert.DoesNotContain("бот продолжит", h.Stopped);
+    }
+
+    // «Дойти» (взято) → следующее игра выдаёт сама, но только с предметом в сумке: купить до похода в зону; в группе — каждый себе
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Buys_ahead_for_quest_given_by_game(bool group)
+    {
+        var h = Add();
+        var reach = Chained(out _);
+        h.World.Quests = [reach];
+        if (group)
+            Add("Бета").World.Quests = [reach];
+        var zone = new Position(100, 0, 100);
+
+        Run(200, () => _heroes.All(x => x.World.Position.HorizontalDistanceTo(zone) < 15));
+
+        Assert.All(_heroes, x => Assert.Equal([$"buy {Trough}@0x1"], x.Buys));
+        Assert.All(_heroes, x => Assert.True(x.World.Position.HorizontalDistanceTo(zone) < 15, x.Stopped ?? x.Brain!.Status));
+    }
+
+    // Прошлое звено уже сделано, а игра не даёт следующее без предмета — тоже купить
+    [Fact]
+    public void Buys_for_quest_given_by_game_when_refused()
+    {
+        var h = Add();
+        Chained(out var next);
+        h.World.QuestsDone = [new QuestDone(TakeWith, false)];
+        h.World.AvailableQuests = [next];
+        h.Actions.QuestCheckAnswers[TakeWith + 1] = 9;
+
+        Run(60, () => h.Buys.Count > 0);
+
+        Assert.Equal([$"buy {Trough}@0x1"], h.Buys);
+    }
+
+    private QuestInfo Chained(out QuestInfo next)
+    {
+        var zone = new QuestZone(new Position(95, 0, 95), new Position(105, 0, 105));
+        var reach = new QuestInfo(TakeWith, "Полёт", 0, QuestGoals.Reach, 0, [], []);
+        next = new QuestInfo(TakeWith + 1, "Закваска", 0, QuestGoals.Talk, Elder, [], []);
+        _cards[TakeWith] = new QuestCard(reach) { ByNpc = false, RecordsDone = true, Zones = [zone] };
+        _cards[TakeWith + 1] = new QuestCard(next) { ByNpc = true, RecordsDone = true, NeedItems = [new QuestTarget(Trough, 1, null)] };
+        _links.AddRange([new QuestLink(TakeWith, TakeWith + 1, [], 0, []), new QuestLink(TakeWith + 1, 0, [TakeWith], 0, [])]);
+        _queue.Add(TakeWith + 1, true, _ => [TakeWith, TakeWith + 1], id => $"{id}");
+        return reach;
+    }
+
+    // «Чтобы взять» у звена в середине цепочки бережём, пока оно не сделано
+    [Fact]
+    public void Kept_for_middle_of_chain()
+    {
+        var h = Add();
+        _links.AddRange([new QuestLink(700, 701, [], 0, []), new QuestLink(701, 702, [], 0, []), new QuestLink(702, 0, [], 0, [])]);
+        foreach (var id in new[] { 700, 701, 702 })
+            _cards[id] = new QuestCard(new QuestInfo(id, $"Звено {id}", 0, QuestGoals.Talk, Elder, [], []) { GiverNpc = Elder })
+                { NeedItems = id == 701 ? [new QuestTarget(Trough, 2, null)] : null };
+        _queue.Add(702, true, _ => [700, 701, 702], id => $"{id}");
+
+        Assert.Equal(2, h.Guide.Needed(h.World.Snapshot(), "", [Trough])[Trough]);
+        h.World.QuestsDone = [new QuestDone(700, false), new QuestDone(701, false)];
+        Assert.Empty(h.Guide.Kept(h.World.Snapshot(), "", [Trough]));
     }
 
     // Деньги ушли, а предмета нет — второй раз не платит; предмет дошёл позже — строка снова в работе

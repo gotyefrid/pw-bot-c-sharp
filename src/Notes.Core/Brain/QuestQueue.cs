@@ -41,6 +41,12 @@ public sealed record QuestStuck(string Why, DateTime? Until, int Tries)
     /// <summary>Снимает и новый «Старт», а не только «Повторить».</summary>
     public bool UntilStart { get; init; }
 
+    /// <summary>Совет в конце причины, пока бот работает.</summary>
+    public const string BuyYourself = " — купите сами, бот продолжит";
+
+    /// <summary>Та же причина, когда бот стоит: сам он уже не продолжит.</summary>
+    public static string Stopped(string why) => why.Replace(BuyYourself, " — купите сами и нажмите «Старт»");
+
     /// <summary>Ник того, кому не хватает предмета, который игрок может купить сам: появится в сумке — застрявшее снова в работе.</summary>
     public string? Buyer { get; init; }
 }
@@ -105,11 +111,11 @@ public sealed class QuestQueue(IReadOnlyList<QuestQueueRow>? rows = null, QuestQ
     /// <summary>Застряло до «Повторить» или нового «Старт» (<see cref="Started"/>).</summary>
     public QuestStuck MarkStuckUntilStart(int id, string why) => _stuck[id] = new QuestStuck(why, null, 1) { UntilStart = true };
 
-    /// <summary>Застрявшее ждёт, пока у <paramref name="nick"/> появится предмет (<see cref="QuestStuck.Buyer"/>).</summary>
+    /// <summary>Застрявшее ждёт (застряло насовсем — до нового «Старт»), пока у <paramref name="nick"/> появится предмет (<see cref="QuestStuck.Buyer"/>).</summary>
     public void WaitsBuyer(int id, string nick)
     {
         if (_stuck.TryGetValue(id, out var stuck))
-            _stuck[id] = stuck with { Buyer = nick };
+            _stuck[id] = stuck with { Buyer = nick, UntilStart = stuck.UntilStart || stuck.Until is null };
     }
 
     /// <summary>Предмет появился — звено снова в работе.</summary>

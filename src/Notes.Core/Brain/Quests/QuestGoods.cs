@@ -10,7 +10,8 @@ namespace Notes.Core.Brain.Quests;
 /// нужное заданию число этого предмета дешевле <see cref="Limit"/>; дорогое, за вклад и репутацию, без известной цены — нет.
 /// </summary>
 /// <param name="vendors">Торговцы карты с товарами (<see cref="BrainContext.Vendors"/>).</param>
-public sealed class QuestGoods(IReadOnlyList<Vendor> vendors)
+/// <param name="paid">Сколько сервер взял за штуку на деле (tid → монеты): дороже расчёта — считаем по этой цене.</param>
+public sealed class QuestGoods(IReadOnlyList<Vendor> vendors, IReadOnlyDictionary<uint, int>? paid = null)
 {
     /// <summary>Столько монет и больше за один предмет задания бот сам не тратит.</summary>
     public const int Limit = 10_000;
@@ -27,7 +28,7 @@ public sealed class QuestGoods(IReadOnlyList<Vendor> vendors)
 
     /// <summary>У кого бот купит предмет сам, если заданию его нужно <paramref name="need"/>; пусто — не купит.</summary>
     public IReadOnlyList<Vendor> Sellers(uint tid, int need)
-        => _sellers[tid].Where(s => !s.Good.NeedsMore && s.Good.Cost is > 0 and var cost && (long)cost * need < Limit).Select(s => s.Vendor).ToList();
+        => _sellers[tid].Where(s => !s.Good.NeedsMore && Price(s.Good) is > 0 and var cost && (long)cost * need < Limit).Select(s => s.Vendor).ToList();
 
     public bool Buys(uint tid, int need) => Sellers(tid, need).Count > 0;
 
@@ -43,7 +44,13 @@ public sealed class QuestGoods(IReadOnlyList<Vendor> vendors)
             : (best.Key, best.Select(x => new StoneBuy(x.Item.Tid, x.Item.Lack)).ToList(), best.Sum(x => x.Item.Lack * CostOf(best.Key, x.Item.Tid)));
     }
 
-    private static int CostOf(Vendor vendor, uint tid) => vendor.Goods.First(g => g.Tid == tid && !g.NeedsMore).Cost!.Value;
+    /// <summary>Цена предмета у торговца: расчётная или та, что взял сервер, если она больше.</summary>
+    public int CostOf(Vendor vendor, uint tid) => Price(vendor.Goods.First(g => g.Tid == tid && !g.NeedsMore))!.Value;
+
+    /// <summary>Бот его уже покупал и видел, сколько взял сервер.</summary>
+    public bool Known(uint tid) => paid?.ContainsKey(tid) == true;
+
+    private int? Price(ShopGood good) => good.Cost is { } cost ? paid is not null && paid.TryGetValue(good.Tid, out var real) ? Math.Max(cost, real) : cost : null;
 
     /// <summary>Совет игроку: «нужно купить «Книга песен» за 10 500 монет, продаёт Торговец (530, 640)»; null — NPC не продают.</summary>
     public string? Advice(uint tid, int lack, string name)
@@ -53,7 +60,7 @@ public sealed class QuestGoods(IReadOnlyList<Vendor> vendors)
         var (vendor, good) = _sellers[tid].First();
         var (x, y) = (MapCoords.From(vendor.At).X, MapCoords.From(vendor.At).Y);
         return $"нужно купить {name}{(lack > 1 ? $" ×{lack}" : "")}"
-               + (good.Cost is > 0 and var cost ? $" за {StoneSupply.Coins((int)Math.Min(int.MaxValue, (long)cost * lack))} монет" : "")
+               + (Price(good) is > 0 and var cost ? $" за {StoneSupply.Coins((int)Math.Min(int.MaxValue, (long)cost * lack))} монет{(cost > good.Cost ? $" (сервер берёт за штуку {StoneSupply.Coins(cost)})" : "")}" : "")
                + (good.NeedsMore ? " (и нужен вклад или репутация)" : "") + $", продаёт {vendor.Name ?? $"NPC {vendor.Tid}"} ({x:0}, {y:0})";
     }
 

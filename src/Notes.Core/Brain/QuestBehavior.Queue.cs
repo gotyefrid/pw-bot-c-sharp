@@ -740,7 +740,13 @@ public sealed partial class QuestBehavior
         var notes = queue.Notes;
         var ids = queue.State.Rows.Select(r => r.Id).ToList();
         var members = _queueRun!.Group.Length > 0 && _facts is { } mine ? _mates.Append(mine).Select(m => m.InRows(ids)).ToList() : [];
-        string Why(int id) => notes.TryGetValue(id, out var note) ? note : Notes.Core.Brain.Team.TeamPlanner.RowWhy(members, ids.IndexOf(id)) ?? "делать нечего";
+        // В группе заметка о застрявшем — только «шаг пока не сделать»: сначала сама причина
+        string Why(int id) => (members.Count == 0 && notes.TryGetValue(id, out var own) ? own : null) ?? (StuckWhy(id) is { } stuck ? $"застряло: {stuck}" : null)
+            ?? (notes.TryGetValue(id, out var note) ? note : null) ?? Notes.Core.Brain.Team.TeamPlanner.RowWhy(members, ids.IndexOf(id)) ?? "делать нечего";
+        // Звено строки застряло — у меня или у того, кто её держит
+        string? StuckWhy(int id) => _queueRun.Rows.Where(r => r.Row.Id == id).SelectMany(r => r.Pending)
+            .Concat(members.Where(m => m.Links?.ContainsKey(ids.IndexOf(id)) == true).Select(m => m.Links![ids.IndexOf(id)].Quest))
+            .Where(link => queue.IsStuck(link, _queueIdleAt)).Select(link => queue.Stuck.TryGetValue(link, out var s) ? s.Why : null).FirstOrDefault(why => why is not null);
         return ids.Select(id => (id, $"{ShownTitle(id)} — {Why(id)}")).ToList();
     }
 
@@ -779,10 +785,12 @@ public sealed partial class QuestBehavior
         var rows = queue.State.Rows;
         var text = rows.Count > 0
             ? $"Очередь: делать больше нечего (сделано строк {queue.DoneCount}); ждут: "
-              + string.Join("; ", RowWhys(queue).Select(r => r.Text))
+              + string.Join("; ", RowWhys(queue).Select(r => QuestStuck.Stopped(r.Text)))
             : queue.DoneCount > 0 || _closed.Count > 0 ? $"Очередь пройдена: сделано строк {queue.DoneCount}"
             : auto ? "Очередь пуста"
             : "Очередь пуста — добавьте квесты на странице заданий (вкладка «Очередь») или включите там «Собирать автоматически по окончании»";
+        if (rows.Count > 0 && !text.Contains("«Старт»"))
+            text += ". Исправите — нажмите «Старт»";
         if (_closed.Count > 0)
             text += $"; закрыты: {string.Join("; ", _closed)}";
         return gathered && queue.Gathered is { } gather ? $"{text}. {QuestAutoFill.Text(gather)}" : text;

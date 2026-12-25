@@ -29,8 +29,9 @@ namespace Notes.Core.Brain;
 /// <para>Тем же походом — и предмет обычного задания, который продаёт NPC (<see cref="PlanGoods"/>, <see cref="QuestGoods"/>): только
 /// купить. Он бывает дорогим, поэтому деньги ушли, а предмета нет — второй раз не платим, строка застревает.</para>
 /// </summary>
+/// <param name="paid">Сколько монет ушло на деле за покупку для задания.</param>
 /// <param name="gaveUp">Не вышло <see cref="Failures"/> раза подряд: что добывали и почему не вышло.</param>
-public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErrand.Job, string> gaveUp)
+public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErrand.Job, string> gaveUp, Action<BrainContext, StoneErrand.Job, int>? paid = null)
 {
     /// <summary>Разговор без итога: ждать перемены в сумке не дольше этого — ответ сервера на покупку бывает поздним.</summary>
     public static readonly TimeSpan Settle = TimeSpan.FromSeconds(5);
@@ -42,6 +43,8 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
     private const float TripTolerance = 10f;
     // Разговоров без итога подряд на вариант — столько, и строка встаёт
     private const int Failures = 3;
+    // Дешевле этого за всё нужное число — сразу всё, цену на одной штуке не проверяем
+    private const int Cheap = 1000;
 
     /// <summary>
     /// Что добыть: варианты <paramref name="Ids"/>, которым не хватает камней, из всех <paramref name="Active"/>, которым они сейчас нужны
@@ -72,7 +75,10 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
     private (int Money, string Bag)? _before;
     // Разговоров без итога подряд — по ключу квеста
     private readonly Dictionary<string, int> _failed = [];
-    private readonly HashSet<int> _absent = [];
+    // Покупка для задания, за которую деньги ещё не ушли: сколько их было. Первая убыль — настоящая цена
+    private (Job Job, int Money)? _unpaid;
+    // Кого из NPC нет на месте или не дойти — и когда попробовать снова
+    private readonly Dictionary<int, DateTime> _absent = [];
     // Почему команда NPC (купить, изготовить) не ушла в игру — в причину неудачи
     private string? _unsent;
 
@@ -80,10 +86,14 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
     public bool Talking => _deal is not null;
     public string? Status { get; private set; }
 
+    /// <summary>В последнем расчёте покупки купить не у кого: торговца нет на месте или к нему не дойти.</summary>
+    public bool NoVendor { get; private set; }
+
     /// <summary>Начатое — до конца: разговор, закрыть окно, ждать ответа сервера. false — начатого нет, ход свободен.</summary>
     public bool Continue(BrainContext c)
     {
         Status = null;
+        SeePayment(c);
         if (_deal is not null)
             return c.Aggressor is not null ? Drop(c) : Deal(c);
         // Мастер телепортации по дороге от торговца — уже другое окно
@@ -116,21 +126,28 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
     public Job? PlanGoods(BrainContext c, QuestGoods goods, int id, string title, IReadOnlyList<(uint Tid, int Need, int Lack)> lacks, Position near,
         Func<uint, string?>? name, IDictionary<int, string> note)
     {
+        NoVendor = false;
         var w = c.World;
+        bool Absent(Vendor v) => AbsentNow(c, v.Tid);
         var going = _trip is { } known && known.Id == id ? known.Trip.Vendor : null;
-        if (goods.Pick(lacks, near, v => _absent.Contains(v.Tid) || going is not null && !ReferenceEquals(v, going)) is not { } pick)
+        if (goods.Pick(lacks, near, v => Absent(v) || going is not null && !ReferenceEquals(v, going)) is not { } pick)
         {
             // Держались торговца, у которого остального нет, — выбрать заново
             if (going is not null)
                 _trip = null;
-            if (going is not null && goods.Pick(lacks, near, v => _absent.Contains(v.Tid)) is { } other)
+            if (going is not null && goods.Pick(lacks, near, Absent) is { } other)
                 pick = other;
             else
             {
-                note[id] = "торговца с нужным предметом нет на месте или к нему не дойти";
+                NoVendor = true;
                 return null;
             }
         }
+        // Настоящую цену покажет только покупка: нескольких недешёвых сначала берём по одному
+        if (pick.Buy.Any(OneFirst))
+            pick.Buy = pick.Buy.Select(b => OneFirst(b) ? b with { Count = 1 } : b).ToList();
+        pick.Coins = pick.Buy.Sum(b => b.Count * goods.CostOf(pick.Vendor, b.Tid));
+        bool OneFirst(StoneBuy b) => b.Count > 1 && !goods.Known(b.Tid) && b.Count * goods.CostOf(pick.Vendor, b.Tid) >= Cheap;
         var what = string.Join(", ", pick.Buy.Select(b => $"{(name?.Invoke(b.Tid) is { Length: > 0 } n ? $"«{n}»" : $"предмет {b.Tid}")}{(b.Count > 1 ? $" ×{b.Count}" : "")}"));
         var seller = $"{what} (продаёт {pick.Vendor.Name ?? $"NPC {pick.Vendor.Tid}"})";
         var keep = c.Settings.Develop.KeepMoney ?? DevelopBehavior.AutoKeepMoney(w.Host.Level);
@@ -170,7 +187,7 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
                 ? (c.Vendors?.Invoke(w) ?? []).Where(v => job.Craft!.Shops.Contains(v.Service) && job.Plan.Buy.All(b => v.Goods.Any(g => g.Tid == b.Tid))).ToList()
                 : [];
             var makers = make ? guide.Makers?.Invoke(w, job.Craft!.MakeService) ?? [] : [];
-            picked = StoneRoute.Pick(w.Host.Position, vendors, makers, QuestNpc(job.Id), buy, make, _absent);
+            picked = StoneRoute.Pick(w.Host.Position, vendors, makers, QuestNpc(job.Id), buy, make, _absent.Keys.Where(t => AbsentNow(c, t)).ToList());
             if (picked is null)
             {
                 Note(note, job.Ids, buy ? "не знаю торговца с камнями на этой карте" : "не знаю алхимика на этой карте");
@@ -253,7 +270,7 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
         if (!away && at.HorizontalDistanceTo(w.Host.Position) <= TripTolerance)
         {
             c.Log.Warning($"{Capital(job)}: {name} нет на месте — {(job.Craft is null ? "другой торговец" : "другая пара")}");
-            (_trip, _) = (null, _absent.Add(tid));
+            (_trip, _absent[tid]) = (null, c.Now + QuestQueue.StuckRetry);
             return true;
         }
         Status = $"{job.Word}: иду к {(buy ? "торговцу" : "алхимику")} {name}";
@@ -267,11 +284,28 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
         var text = $"{job.Plan.BuyCount} шт. ({StoneSupply.Coins(job.Plan.Coins)} монет)";
         _dealJob = job;
         _before = job.Craft is null && c.World.Host.Money is { } money ? (money, Stones(c.World)) : null;
+        _unpaid = _before is { } had ? (job, had.Money) : null;
         var goods = job.Craft is null ? "нужное заданию" : "камни";
         _deal = new NpcDeal(vendor.Tid, job.Id, $"купить {goods} у {vendor.Name}", () => new NpcBuyAction(lines, $"{job.Word}: {text}"),
             w => want.All(x => Count(w, x.Key) >= x.Value), $"Купил {goods} у {vendor.Name}: {text}", $"продал {goods}", tries: 1);
         return Deal(c);
     }
+
+    // Деньги убыли в первый раз после просьбы — это плата; снимок денег бывает позже снимка сумки, ждём и после разговора (Settle)
+    private void SeePayment(BrainContext c)
+    {
+        if (_unpaid is not { } was)
+            return;
+        if (_deal is null && c.Now - _closeAt > Settle)
+            _unpaid = null;
+        else if (c.World.Host.Money is { } money && money < was.Money)
+        {
+            _unpaid = null;
+            paid?.Invoke(c, was.Job, was.Money - money);
+        }
+    }
+
+    private bool AbsentNow(BrainContext c, int tid) => _absent.TryGetValue(tid, out var until) && c.Now < until;
 
     private bool StartMake(BrainContext c, Job job, ServiceNpc maker)
     {
@@ -372,7 +406,7 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
         if (c.Flight.GaveUp(outcome) is { } drive && _trip is { } trip
             && (trip.Trip.Vendor?.At == drive.Goal || trip.Trip.Maker?.At == drive.Goal))
         {
-            _absent.Add(trip.Trip.Vendor?.At == drive.Goal ? trip.Trip.Vendor.Tid : trip.Trip.Maker!.Tid);
+            _absent[trip.Trip.Vendor?.At == drive.Goal ? trip.Trip.Vendor.Tid : trip.Trip.Maker!.Tid] = c.Now + QuestQueue.StuckRetry;
             _trip = null;
             c.Log.Warning($"Не дойти до NPC за нужным заданию ({outcome.Details}) — ищу другого");
             return true;
@@ -386,7 +420,7 @@ public sealed class StoneErrand(QuestGuide guide, Action<BrainContext, StoneErra
 
     public void Reset()
     {
-        (_deal, _dealJob, _trip, _unsent, _settleUntil, _closeUntil, _before) = (null, null, null, null, default, default, null);
+        (_deal, _dealJob, _trip, _unsent, _settleUntil, _closeUntil, _before, _unpaid, NoVendor) = (null, null, null, null, default, default, null, null, false);
         _failed.Clear();
         _absent.Clear();
         _told = null;

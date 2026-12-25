@@ -385,7 +385,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     /// <param name="team">Табло заданий: бот кладёт туда свои факты каждый ход (<see cref="QuestFacts"/>); null — не кладёт.</param>
     /// <param name="groups">Составы групп: с ними — в лог прикидка общего шага своей группы (<see cref="TeamPlanner"/>); ходит бот, как одиночка.</param>
     public QuestBehavior(QuestGuide guide, TeamBoard? team = null, GroupBoard? groups = null)
-        => (_guide, _team, _groups, _stones) = (guide, team, groups, new StoneErrand(guide, StonesGaveUp));
+        => (_guide, _team, _groups, _stones) = (guide, team, groups, new StoneErrand(guide, StonesGaveUp, Paid));
 
     public string Name => "задания";
     public string? Status { get; private set; }
@@ -477,8 +477,8 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             step = Mine(c, plan, task);
             _report = BuildReport(c, plan, step);
             // Не мой шаг (сделал, помогаю, не могу) или сбор перед боем — к месту шага (телепорт, если выгоднее, решает автопуть), там
-            // ждём и помогаем
-            if (step is null || (step.Kind == QuestStepKind.Do && task.Phase == TeamPhase.Gather))
+            // ждём и помогаем. Нужное заданию покупаем до сбора: «дойти» засчитается уже на нём, а следующее без предмета не выдадут
+            if (step is null || (step.Kind == QuestStepKind.Do && task.Phase == TeamPhase.Gather && StonesFor(c, step) is not { Craft: null }))
                 return Accompany(c, task);
         }
         else if (_trip is { } trip)
@@ -511,6 +511,13 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         }
         if (_zoneWait is { } was && (step?.Kind, step?.Quest.Id) != (was.Kind, was.Quest.Id))
             _zoneWait = null;
+        // Больше делать нечего, а заданию, которое игра выдаёт сама, не хватает предмета, — купить
+        if (step is null && _loose is { } loose)
+        {
+            var bought = _stones.Go(c, loose);
+            Status = _stones.Status ?? "ищу другого NPC";
+            return bought;
+        }
         if (step is null)
         {
             // Группа ждёт, пока все смогут общее задание, — не останавливаемся
@@ -1828,7 +1835,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
         if (problem is not null)
             c.Say("quest-check", $"Проверка «можно взять» не вышла ({problem}) — беру из списка игры", LogLevel.Warning, 60);
         // Не даёт только из-за предметов, а бот их купит, — берём
-        foreach (var buy in refused.Where(r => r.Code == NoItems && _queueRun is not null && CanBuyToTake(c, r.Quest)).ToList())
+        foreach (var buy in refused.Where(r => r.Code == NoItems && _queueRun is not null && r.Quest.GiverNpc != 0 && CanBuyToTake(c, r.Quest)).ToList())
         {
             refused.Remove(buy);
             takeable.Add(buy.Quest);

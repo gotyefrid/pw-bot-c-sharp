@@ -431,7 +431,7 @@ public static class QueueJson
                 : ("done", "сделано");
         var stuck = pending.Select(id => f.Queue.Stuck.TryGetValue(id, out var s) && f.Queue.IsStuck(id, f.Now) ? s : null).FirstOrDefault(s => s is not null);
         if (stuck is not null)
-            return ("stuck", "застряла: " + stuck.Why + (stuck.Until is { } until ? $", повтор в {until.ToLocalTime():HH:mm}" : ""));
+            return ("stuck", "застряла: " + (f.Running ? stuck.Why : QuestStuck.Stopped(stuck.Why)) + (stuck.Until is { } until ? $", повтор в {until.ToLocalTime():HH:mm}" : ""));
         if (f.Doing is { } doing && pending.Contains(doing))
             return ("act", f.Progress?.Invoke(doing) ?? "делаю");
         if (f.Running && f.Queue.Notes.TryGetValue(row.Id, out var note))
