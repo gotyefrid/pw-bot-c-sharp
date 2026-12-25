@@ -61,6 +61,8 @@ public sealed partial class QuestBehavior
     private readonly Dictionary<int, DateTime?> _journalSeen = [];
     // Какой вариант «одно из» был при этом в журнале (номер родителя → варианта)
     private readonly Dictionary<int, int> _journalPart = [];
+    // Сколько вещей цели было у персонажа, когда просили и пока задание было в журнале (самое большее): столько же и после — их не забрали
+    private readonly Dictionary<int, int> _journalItems = [];
     private readonly Dictionary<int, bool> _byJournal = [];
     // Звенья, которые бот пометил застрявшими: срок вышел или «Повторить» — снять и свои отсрочки
     private readonly HashSet<int> _stuckMarked = [];
@@ -290,13 +292,13 @@ public sealed partial class QuestBehavior
         foreach (var failed in w.QuestsDone?.Where(d => group.Length == 0 && d.Failed && rank.ContainsKey(d.Id) && !taken.Contains(d.Id) && !queue.IsStuck(d.Id, c.Now)
                                                         && w.AvailableQuests?.Any(q => q.Id == d.Id) != true && _offers?.Any(q => q.Id == d.Id) != true) ?? [])
             Stuck(c, failed.Id, "провалено");
-        // Просили повторяемое, которое выполняется при взятии, а чем кончилось — не видно: второй раз не просим (деньги), решает игрок
+        // Просили повторяемое, которое отдаёт монеты или вещи, а чем кончилось — не видно: второй раз не просим, решает игрок
         foreach (var id in rank.Keys.Where(id => queue.Asked(w.Host.Name, id) == false && !taken.Contains(id) && !_journalSeen.ContainsKey(id)
                                                  && !queue.IsStuck(id, c.Now)).ToList())
             Stuck(c, id, Unclear, once: true, forever: true);
     }
 
-    private const string Unclear = "просил один раз, но не видно, прошло ли взятие, — проверьте в игре; не прошло — нажмите «Повторить»";
+    private const string Unclear = "просил один раз, но не видно, засчиталось ли: взятие могло не пройти, а задание — провалиться. Проверьте в игре; не засчиталось — нажмите «Повторить»";
 
     // Сдал (или выполнилось сразу при взятии): задание и его родители, которые ушли из журнала вместе с ним. Журнал весь пуст, хотя в нём
     // было и другое, — это не сдача, а непрочитанный журнал
@@ -340,7 +342,8 @@ public sealed partial class QuestBehavior
     }
 
     // Сделано «по журналу»: задание было в журнале, а теперь его нет JournalGone (одно пустое чтение — не в счёт); в группе — только у себя.
-    // Которое выполняется при взятии — сразу, как пропало; не сразу, только если с ним опустел весь журнал (was — прошлый): это перезаход
+    // Которое отдаёт монеты или вещи и засчитывается само — сразу, как пропало; не сразу, только если с ним опустел весь журнал
+    // (was — прошлый): это перезаход
     private void WatchJournal(QuestQueue queue, IReadOnlyList<QuestInfo> quests, IReadOnlyList<QuestInfo> was, BrainContext c, bool noList, bool mine)
     {
         var now = c.Now;
@@ -349,20 +352,26 @@ public sealed partial class QuestBehavior
             _journalSeen[q.Id] = null;
             if (Card(q.Id)?.Quest.Options.FirstOrDefault(o => quests.Any(p => p.Id == o.Id)) is { } part)
                 _journalPart[q.Id] = part.Id;
+            _journalItems[q.Id] = Math.Max(ItemsHave(c, SeenPart(q.Id)), _journalItems.TryGetValue(q.Id, out var had) ? had : 0);
         }
         foreach (var id in _journalSeen.Keys.Where(id => quests.All(q => q.Id != id)).ToList())
         {
             var first = _journalSeen[id] is null;
             var since = _journalSeen[id] ??= now;
             var part = SeenPart(id);
-            var byTaking = Card(part)?.OnTake == true;
-            if (now - since < JournalGone && !(byTaking && (quests.Count > 0 || first && was.All(q => q.Id == id || q.Id == part))))
+            var gives = Card(part)?.Gives == true;
+            // Могло и провалиться (время, смерть): вещи остались — сделанным не считаем, решает игрок. Сумка отстаёт от журнала — ждём
+            var kept = gives && (CanFail(id) || CanFail(part))
+                       && _journalItems.TryGetValue(id, out var had) && had > 0 && ItemsHave(c, part) >= had;
+            var lost = LostPaid(id);
+            if (now - since < JournalGone && !(gives && !kept && (quests.Count > 0 || first && was.All(q => q.Id == id || q.Id == part))))
                 continue;
             _journalSeen.Remove(id);
             _journalPart.Remove(id);
-            if (byTaking && Card(id)?.CanRedo == true)
+            _journalItems.Remove(id);
+            if (gives && Card(id)?.CanRedo == true || lost)
             {
-                queue.MarkAsked(c.World.Host.Name, id, done: true);
+                queue.MarkAsked(c.World.Host.Name, id, done: !kept && !lost);
                 continue;
             }
             if (mine)
@@ -372,16 +381,28 @@ public sealed partial class QuestBehavior
         }
     }
 
+    private bool CanFail(int id) => Card(id) is { FailOnDeath: true } or { Quest.TimeLimit: > 0 };
+
+    // Повторяемое, за взятие которого платишь (билет, взнос), пропало из журнала не сдачей: провалено — второй раз не платим, решает игрок
+    private bool LostPaid(int id)
+        => Card(id)?.CanRedo == true && !_handed.ContainsKey(id) && Card(SeenPart(id))?.Gives != true
+           && (CanFail(id) || CanFail(SeenPart(id)))
+           && new[] { id, SeenPart(id) }.Any(t => Card(t) is { NeedMoney: > 0 } or { NeedItems.Count: > 0 });
+
+    private int ItemsHave(BrainContext c, int task)
+        => Card(task)?.Quest.Items.Sum(i => c.World.Inventory.Where(b => b.Tid == i.Tid).Sum(b => b.Count) + c.World.QuestItemCount(i.Tid)) ?? 0;
+
     private int SeenPart(int id) => _journalPart.TryGetValue(id, out var part) ? part : id;
 
     // Повторяемое, что засчитывается само, пропало из журнала, а «сделано» ещё ждёт JournalGone: игра уже даёт его снова — не берём, иначе
-    // отдали бы вещи и деньги второй раз. Может провалиться (время, смерть) — берём: пропасть оно могло и провалившись
+    // отдали бы вещи и деньги второй раз. Может провалиться (время, смерть) и ничего не стоит — берём: пропасть оно могло и провалившись
     private bool Finishing(int id)
-        => _journalSeen.TryGetValue(id, out var gone) && gone is not null && Card(SeenPart(id)) is { NoTurnIn: true, FailOnDeath: not true, Quest.TimeLimit: 0 };
+        => _journalSeen.TryGetValue(id, out var gone) && gone is not null
+           && (LostPaid(id) || Card(SeenPart(id)) is { Gives: true } or { NoTurnIn: true, FailOnDeath: not true, Quest.TimeLimit: 0 });
 
-    // Повторяемое, которое выполняется при взятии: игра даёт его снова, и по её ответу не понять, взял ли, — просим один раз (у варианта
+    // Повторяемое, которое отдаёт монеты или вещи и засчитывается само: игра даёт его снова — просим один раз (у варианта
     // «одно из» повторяется его родитель)
-    private bool AskOnce(int id) => Card(id) is { OnTake: true } && Card(DeferKey(id, accept: true)) is { CanRedo: true };
+    private bool AskOnce(int id) => Card(id) is { Gives: true } && Card(DeferKey(id, accept: true)) is { CanRedo: true };
 
     // Игра не пишет задание в сданные (дневные, повторяемые) или списка сданных нет — «сделано» по журналу
     private bool ByJournal(int id, bool noList)
@@ -798,6 +819,7 @@ public sealed partial class QuestBehavior
         _donePrev = [];
         _journalSeen.Clear();
         _journalPart.Clear();
+        _journalItems.Clear();
         _byJournal.Clear();
         _whereOf.Clear();
         _unreadSince = null;

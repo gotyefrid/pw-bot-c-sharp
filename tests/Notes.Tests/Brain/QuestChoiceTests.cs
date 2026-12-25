@@ -357,6 +357,86 @@ public class QuestChoiceTests
         Assert.Contains("Очередь пройдена", _stopped);
     }
 
+    // Одиночное повторяемое «отдать вещи» (70), вещи в сумке; игра даёт его снова, пока вещи есть. fail — провалилось: вещи остались
+    private int Give(bool byDeath, bool fail, bool parent = false, int seen = 2)
+    {
+        QuestCard Limits(QuestCard card) => card with { FailOnDeath = byDeath, Quest = card.Quest with { TimeLimit = byDeath ? 0 : 10 } };
+        var id = parent ? 11 : 70;
+        if (parent)
+        {
+            Options(QuestGoals.Collect, canRedo: true);
+            _cards[11] = Limits(new QuestCard(Quest(11) with { AwardNpc = 0, Items = [new QuestTarget(900, 5, null)] }) { ByNpc = false });
+        }
+        else
+            _cards[70] = Limits(new QuestCard(new QuestInfo(70, "Отдать вещи", 0, QuestGoals.Collect, 0, [], [new QuestTarget(900, 5, null)]) { GiverNpc = Master })
+                { ByNpc = false, CanRedo = true, RecordsDone = false });
+        Run($$"""{"do":"add","id":{{id}}}""");
+        _world.Bag.Add(new InventoryItem(0, 900, 0, 500, null, null));
+        for (var (i, asked) = (0, 0); i < 400 && _stopped is null; i++)
+        {
+            Ticks(1);
+            if (Accepts.Count() == asked)
+                continue;
+            asked = Accepts.Count();
+            _world.Quests = seen == 0 ? [] : parent ? [Quest(10), Quest(11)] : [Quest(70)];
+            Ticks(seen);
+            _world.Quests = [];
+            // Сумка отстаёт от журнала на ход
+            Ticks(1);
+            if (!fail)
+                _world.Bag[0] = _world.Bag[0] with { Count = _world.Bag[0].Count - 5 };
+        }
+        return Accepts.Count();
+    }
+
+    // Лимит времени или провал при смерти: вещи всё равно отдаём один раз, строка сделана
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void Repeatable_giving_that_can_fail_is_done_once(bool byDeath, bool parent)
+    {
+        Assert.Equal(1, Give(byDeath, fail: false, parent));
+        Assert.Equal((1, 0), (_queue.DoneCount, _queue.State.Rows.Count));
+    }
+
+    // Провалилось, вещи остались: не «сделано», а «проверьте в игре», и сами второй раз не просим; «Повторить» — ещё одна просьба
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Failed_giving_waits_for_player(bool byDeath)
+    {
+        Assert.Equal(1, Give(byDeath, fail: true));
+        Assert.Equal(0, _queue.DoneCount);
+        Assert.Contains("Проверьте в игре", _queue.Stuck[70].Why);
+    }
+
+    // Вещи ушли, а в журнале не видели — просим один раз
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Giving_never_seen_in_journal_is_asked_once(bool parent)
+    {
+        Assert.Equal(1, Give(byDeath: false, fail: false, parent, seen: 0));
+        Assert.Contains("просил один раз", _queue.Stuck[parent ? 10 : 70].Why);
+    }
+
+    // Взятие по билету: провалили — второй билет сами не тратим; сдали NPC — обычное «сделано»
+    [Fact]
+    public void Failed_quest_with_ticket_is_not_taken_again()
+    {
+        Talk(70, Master);
+        _cards[70] = _cards[70] with { CanRedo = true, RecordsDone = false, FailOnDeath = true, NeedItems = [new QuestTarget(901, 1, null)], Quest = Quest(70) with { AwardNpc = Guard } };
+        Run("""{"do":"add","id":70}""");
+        Flash(70, 4);
+        Ticks(300);
+
+        Assert.Equal(["accept-task 70"], Accepts);
+        Assert.Equal(0, _queue.DoneCount);
+        Assert.Contains("Проверьте в игре", _queue.Stuck[70].Why);
+    }
+
     // Деньги могли уйти, а в журнале вариант так и не увидели, — второй раз не просим, решает игрок
     [Fact]
     public void Paid_option_never_seen_in_journal_is_asked_once()

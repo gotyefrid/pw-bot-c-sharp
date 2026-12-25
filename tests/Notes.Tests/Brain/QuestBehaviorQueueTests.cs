@@ -450,11 +450,18 @@ public class QuestBehaviorQueueTests
     private int Trips => _actions.Calls.Count(c => c == "accept-task 77");
 
     // Автосбор такое не ставит: купил бы, строка закрылась, очередь пуста — и снова по кругу. Причина — на странице
-    [Fact]
-    public void Auto_gather_does_not_buy_paid_instant_quest()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Auto_gather_does_not_buy_paid_instant_quest(bool items)
     {
         _settings.Quests.AutoGather = true;
         AddTrip();
+        if (items)
+        {
+            _cards[77] = _cards[77] with { NeedMoney = 0, Quest = _cards[77].Quest with { Goal = QuestGoals.Collect, Items = [new QuestTarget(900, 5, null)] } };
+            _world.Bag.Add(new InventoryItem(0, 900, 0, 500, null, null));
+        }
         _queue.Remove(77, r => [r.Id], i => i.ToString());
         _brain = null;
         _world.AvailableQuests = [_cards[77].Quest];
@@ -466,7 +473,7 @@ public class QuestBehaviorQueueTests
         }
 
         Assert.Equal(0, Trips);
-        Assert.Equal((77, "выполняется при взятии, повторяемое — добавьте сами"), (Assert.Single(_queue.Gathered!.Skipped).Id, _queue.Gathered.Skipped[0].Why));
+        Assert.Equal((77, "засчитывается само, повторяемое — добавьте сами"), (Assert.Single(_queue.Gathered!.Skipped).Id, _queue.Gathered.Skipped[0].Why));
         Assert.Contains("Собрать нечего", _stopped);
     }
 
@@ -559,7 +566,7 @@ public class QuestBehaviorQueueTests
         for (var i = 0; i < 10; i++)
             Tick(1);
         Assert.Null(_queue.Stuck[77].Until);
-        Assert.Contains("прошло ли взятие", _queue.Stuck[77].Why);
+        Assert.Contains("засчиталось ли", _queue.Stuck[77].Why);
         _brain = null;
         for (var i = 0; i < 40; i++)
             Tick(20);

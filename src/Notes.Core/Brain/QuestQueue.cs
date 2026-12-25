@@ -164,7 +164,7 @@ public sealed class QuestQueue(IReadOnlyList<QuestQueueRow>? rows = null, QuestQ
     public void MarkDoneOnce(int id) => _doneOnce[id] = 0;
 
     /// <summary>
-    /// Повторяемое, которое выполняется при взятии («Рейс» — за деньги), персонаж <paramref name="nick"/> уже просил у NPC: true — сделано,
+    /// Повторяемое, которое отдаёт монеты или вещи (<see cref="World.QuestCard.Gives"/>), персонаж <paramref name="nick"/> уже просил у NPC: true — сделано,
     /// false — чем кончилось, ещё не видно; null — не просил. Игра даёт его снова и снова, поэтому второй раз не просим. Запись — здесь,
     /// а не у бота: переживает «Стоп → Старт». Забывается, когда игрок ставит задание заново, у неясного — по «Повторить».
     /// </summary>

@@ -88,6 +88,9 @@ public sealed record QuestCard(QuestInfo Quest)
     public bool OnTake => NoTurnIn && (Quest.Goal == QuestGoals.Instant && WaitSeconds is not > 0
                                        || Quest.Goal == QuestGoals.Collect && MoneyWanted > 0 && Quest.Items.Count == 0 && Quest.Monsters.Count == 0);
 
+    /// <summary>Отдаёшь монеты или вещи, и засчитывается само: взял второй раз — отдал второй раз. Повторяемое такое бот просит один раз.</summary>
+    public bool Gives => OnTake || NoTurnIn && Quest.Goal == QuestGoals.Collect;
+
     /// <summary>Сколько монет спишут за взятие и выполнение.</summary>
     public int Price => Math.Max(0, NeedMoney ?? 0) + (Quest.Goal == QuestGoals.Collect ? Math.Max(0, MoneyWanted ?? 0) : 0);
 

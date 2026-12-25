@@ -179,7 +179,7 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
     private int _tries;
     // Просьба взять то, что выполняется при взятии: сколько было денег и вещей награды — по ним видно, что взятие прошло
     private (int? Money, int Rewards) _dealBefore;
-    // Просили повторяемое, которое выполняется при взятии (AskOnce), — второй раз не просим
+    // Просили повторяемое, которое отдаёт монеты или вещи и засчитывается само (AskOnce), — второй раз не просим
     private bool _dealOnce;
     // Не дали (NPC не дал, в зоне не выдали, не дойти до зоны) — больше не просить в этот запуск (из очереди — повтор застрявшей строки)
     private readonly Dictionary<int, Hold> _refused = [];
@@ -2175,7 +2175,10 @@ public sealed partial class QuestBehavior : IBehavior, IWatchingBehavior, IDeadW
             // Вызов не удался — мог и дойти: тоже считаем просьбой
             _dealOnce = _dealAccept && _queueRun is not null && AskOnce(_dealTask) && sent is SubmitStatus.Sent or SubmitStatus.Failed;
             if (_dealOnce)
+            {
                 _queueRun!.Queue.MarkAsked(c.World.Host.Name, DeferKey(_dealTask, accept: true), done: false);
+                _journalItems[DeferKey(_dealTask, accept: true)] = ItemsHave(c, _dealTask);
+            }
             (_stage, _stageAt) = (Stage.Deal, c.Now);
             return true;
         }

@@ -48,7 +48,7 @@ public sealed record QuestGather(DateTime At, int Added, IReadOnlyList<QuestSkip
 /// «Собрать автоматически»: один прогон имеющегося планировщика (взятые и те, что можно взять) — строки в порядке первого появления
 /// задания в плане; подзадание — строкой своего задания верхнего уровня; звено цепочки — всей цепочкой. Не берёт: «не брать», цель,
 /// которую бот не умеет, другую локацию (цель или NPC), место неизвестно, застрявшее окончательно, повторную покупку за деньги, повторяемое, которое
-/// выполняется при взятии; уже в очереди — мимо, без причины.
+/// отдаёт монеты или вещи и засчитывается само; уже в очереди — мимо, без причины.
 /// </summary>
 public static class QuestAutoFill
 {
@@ -80,8 +80,8 @@ public static class QuestAutoFill
                      : f.Chains?.Repurchase(q.Id) == true ? "повторная покупка за деньги"
                      : q.Options.Count > 0 && Option(q) is null ? OptionWhy(q)
                      // Сделал — игра даёт его снова: автосбор покупал бы по кругу
-                     : f.Card(q.Id)?.CanRedo == true && f.Card(q.Options.Count > 0 ? Option(q)!.Id : q.Id)?.OnTake == true
-                         ? "выполняется при взятии, повторяемое — добавьте сами" : null)
+                     : f.Card(q.Id)?.CanRedo == true && f.Card(q.Options.Count > 0 ? Option(q)!.Id : q.Id)?.Gives == true
+                         ? "засчитывается само, повторяемое — добавьте сами" : null)
                  ?? Fork(q),
             ChainOf, f.Queue.State.Rows.SelectMany(links).ToHashSet(), id => f.Taken.FirstOrDefault(t => t.Id == id));
         // Два уровня подготовленного квеста — не цепочка

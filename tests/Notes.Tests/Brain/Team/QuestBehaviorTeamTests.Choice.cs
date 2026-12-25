@@ -140,6 +140,47 @@ public partial class QuestBehaviorTeamTests
         Assert.Equal((1, 0), (queue.DoneCount, queue.State.Rows.Count));
     }
 
+    // Повторяемое «отдать вещи», которое может провалиться, вещи в сумке: каждый отдаёт один раз — и вариантом «одно из», и одиночным, и
+    // когда в журнале его не увидели
+    [Theory]
+    [InlineData(false, false, true)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(true, true, true)]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    public void Queue_Group_GivingThatCanFail_IsAskedOnce(bool option, bool byDeath, bool seen)
+    {
+        var give = Variant(511) with { ParentId = option ? 510 : 0, Goal = QuestGoals.Collect, AwardNpc = 0, Monsters = [], Items = [new QuestTarget(900, 5, null)], TimeLimit = byDeath ? 0 : 10 };
+        var parent = OneOf() with { Options = [give, give with { Id = 512 }] };
+        _cardOf = id => id == 510 && option ? new QuestCard(parent) { ByNpc = false, CanRedo = true, RecordsDone = false }
+            : id == 511 ? new QuestCard(give) { ByNpc = false, FailOnDeath = byDeath, CanRedo = !option, RecordsDone = option ? null : false } : null;
+        var queue = GroupQueue(option ? 510 : 511);
+        foreach (var m in new[] { Add("Альфа", 0x100, AtElder, quest: false), Add("Бета", 0x200, AtElder, quest: false) })
+        {
+            m.World.Bag.Add(new InventoryItem(0, 900, 0, 500, null, null));
+            if (option)
+                Choose(queue, m.World.Name, 511);
+        }
+        var asked = new Dictionary<Member, int>();
+        for (var i = 0; i < 300 && _team.Stopped("1") is null; i++)
+        {
+            Round();
+            foreach (var m in _members)
+            {
+                var now = m.Actions.Calls.Count(c => c.StartsWith("accept-task"));
+                var before = asked.TryGetValue(m, out var n) ? n : 0;
+                asked[m] = now;
+                if (now > before)
+                    m.World.Bag[0] = m.World.Bag[0] with { Count = m.World.Bag[0].Count - 5 };
+                m.World.Quests = now > before && seen ? option ? [parent, give] : [give] : [];
+            }
+        }
+
+        Assert.All(_members, m => Assert.Single(m.Actions.Calls, c => c.StartsWith("accept-task")));
+        Assert.Equal(seen ? (1, 0) : (0, 1), (queue.DoneCount, queue.State.Rows.Count));
+    }
+
     // Ни один вариант Бете не подходит: причина с ником и стоп, а не ожидание выбора
     [Fact]
     public void Queue_Group_OneOf_NoneFits_IsAReason()

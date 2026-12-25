@@ -1447,7 +1447,7 @@ public partial class QuestBehaviorTeamTests
             Round(1);
 
         Assert.All(_members, m => Assert.DoesNotContain("accept-task 1310", m.Actions.Calls));
-        Assert.Equal("выполняется при взятии, повторяемое — добавьте сами", Assert.Single(queue.Gathered!.Skipped).Why);
+        Assert.Equal("засчитывается само, повторяемое — добавьте сами", Assert.Single(queue.Gathered!.Skipped).Why);
         Assert.StartsWith("Очередь пуста. Собрать нечего", _team.Stopped("1"));
     }
 
